@@ -659,7 +659,7 @@ export class LearnMoreModal {
 
     this.overlay.innerHTML = `
       <div class="modal-dialog-surface learn-more-dialog" style="position: relative; max-width: 480px; width: 92%;">
-        <div style="display: flex; align-items: center; gap: 8px; position: relative; z-index: 1;">
+        <div class="learn-more-header" style="display: flex; align-items: center; gap: 8px; position: relative; z-index: 1;">
           <span class="learn-more-icon" aria-hidden="true">${Icons.lightbulb}</span>
           <span style="font-size: calc(16px * var(--font-scale)); font-weight: 600; color: var(--accent); flex: 1;">
             ${L.text('ui.learn_more', isKhmer)}
@@ -668,7 +668,7 @@ export class LearnMoreModal {
 
         <div class="card-divider" style="margin: 10px 0 14px 0;"></div>
 
-        <div style="position: relative; z-index: 1; display: flex; flex-direction: column; gap: 12px; max-height: 60vh; overflow-y: auto;">
+        <div class="learn-more-body" style="position: relative; z-index: 1; display: flex; flex-direction: column; gap: 12px;">
           <div style="font-size: calc(15px * var(--font-scale)); font-weight: 500; color: var(--text-primary);">${escapeHtml(title)}</div>
           ${summaries ? `
             <div style="font-size: calc(14px * var(--font-scale)); line-height: 1.65; color: var(--text-primary);">${escapeHtml(summaries[0])}</div>
@@ -676,7 +676,7 @@ export class LearnMoreModal {
           ` : ''}
         </div>
 
-        <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 18px; position: relative; z-index: 1;">
+        <div class="learn-more-actions" style="display: flex; justify-content: space-between; align-items: center; margin-top: 18px; position: relative; z-index: 1;">
           ${askAiButton(isKhmer)}
           <button type="button" class="btn-today-pill btn-learn-close" style="background: var(--accent); color: var(--on-accent); padding: 8px 20px; border-radius: 20px;">
             ${L.text('ui.close.7df7dc', isKhmer)}

@@ -1,10 +1,14 @@
 import '../src/styles/index.css';
-import { CustomEventModal } from '../src/ui/Modals.ts';
+import { CustomEventModal, EventDetailsDialogModal } from '../src/ui/Modals.ts';
 import { Storage, DEFAULT_SETTINGS } from '../src/data/Storage.ts';
+import { EventRepository } from '../src/data/EventRepository.ts';
 import { fitLunarLabels } from '../src/ui/LunarLabels.ts';
 
 const assert = (condition, message) => { if (!condition) throw new Error(message); };
 const setInput = (input, value) => { input.value = value; input.dispatchEvent(new Event('input', { bubbles: true })); };
+const frames = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+const userSelect = element => { const style = getComputedStyle(element); return style.userSelect || style.webkitUserSelect; };
+const selectedText = element => { const selection = getSelection(); selection.selectAllChildren(element); const text = selection.toString(); selection.removeAllRanges(); return text; };
 document.querySelector('#run').addEventListener('click', async () => {
   const result = document.querySelector('#results');
   const keys = ['khmer_calendar_settings', 'khmer_calendar_custom_events'];
@@ -32,6 +36,44 @@ document.querySelector('#run').addEventListener('click', async () => {
         await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
         assert([...grid.querySelectorAll('.cell-lunar-label')].every(label => label.textContent === '១៥កើត'), 'Full labels return when wide');
       } finally { dispose(); grid.remove(); }
+    });
+    await check('Event popup text selects and Learn more scrolls only its body in a short window', async () => {
+      const event = EventRepository.getYearEvents(2026).find(item => item.id === 'sambor_prei_kuk_unesco');
+      const details = new EventDetailsDialogModal(() => {}, () => {});
+      let learnOverlay;
+      try {
+        details.open(event, true);
+        const content = details.overlay.querySelector('.event-detail-content');
+        assert(userSelect(content) === 'text', 'Event details body is selectable');
+        assert(userSelect(details.overlay.querySelector('.event-detail-category')) === 'none', 'Kind label stays unselectable');
+        assert(selectedText(content).includes(event.titleEn), 'Translated title can be selected');
+        details.overlay.querySelector('.btn-ev-learn-more').click();
+        const learn = [...document.querySelectorAll('.modal-overlay.open .learn-more-dialog')].at(-1);
+        learnOverlay = learn.closest('.modal-overlay');
+        learn.style.maxHeight = '320px'; // A short window caps the surface; its body must absorb the overflow.
+        await frames();
+        const body = learn.querySelector('.learn-more-body');
+        const header = learn.querySelector('.learn-more-header');
+        const actions = learn.querySelector('.learn-more-actions');
+        assert(userSelect(body) === 'text', 'Learn more body is selectable');
+        assert(body.scrollHeight > body.clientHeight + 1, 'Long knowledge scrolls inside the body');
+        assert(learn.scrollHeight <= learn.clientHeight + 1, 'The dialog surface itself does not scroll');
+        const headerTop = header.getBoundingClientRect().top;
+        const actionsBox = actions.getBoundingClientRect();
+        assert(actionsBox.bottom <= learn.getBoundingClientRect().bottom + 0.5, 'Actions stay inside the dialog');
+        body.scrollTop = body.scrollHeight;
+        await frames();
+        assert(body.scrollTop > 0, 'Body scrolled');
+        assert(header.getBoundingClientRect().top === headerTop, 'Header stays pinned');
+        assert(actions.getBoundingClientRect().top === actionsBox.top, 'Actions stay pinned');
+        assert(selectedText(body.lastElementChild).length > 0, 'Knowledge summary can be selected');
+        learn.querySelector('.btn-learn-close').click();
+        assert(!learnOverlay.classList.contains('open'), 'Close dismisses Learn more');
+      } finally {
+        details.close();
+        details.overlay.remove();
+        learnOverlay?.remove();
+      }
     });
     localStorage.setItem(keys[1], '[]');
     for (const khmer of [false, true]) {
@@ -76,6 +118,10 @@ document.querySelector('#run').addEventListener('click', async () => {
         assert(parent.querySelector('#ev-date').value === '2026-10-11' && end.min === '2026-10-11', 'Numeric normalization precedes repeat validation');
         end.parentElement.querySelector('button').click();
         const picker = document.querySelector('.event-date-overlay');
+        // An empty end opens on today's month; show the anchor month so this check does not depend on the run date.
+        setInput(picker.querySelector('.event-date-year'), '2026');
+        picker.querySelector('.event-date-month').value = '10';
+        picker.querySelector('.event-date-month').dispatchEvent(new Event('change'));
         assert(picker.querySelector('[data-pick-date="2026-10-10"]').disabled, 'End date cannot precede anchor');
         picker.querySelector('[data-pick-date="2026-10-25"]').click();
         picker.querySelector('.event-date-save').click();

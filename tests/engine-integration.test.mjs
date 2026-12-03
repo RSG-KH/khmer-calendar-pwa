@@ -19,7 +19,7 @@ const { holyDayLotus } = await server.ssrLoadModule('/src/ui/HolyDayLotus.ts');
 const { Storage, DEFAULT_SETTINGS } = await server.ssrLoadModule('/src/data/Storage.ts');
 const { L } = await server.ssrLoadModule('/src/data/i18n.ts');
 
-const catalogBytes = await readFile(new URL('../src/data/khmer-calendar-data-0.5.0.json', import.meta.url));
+const catalogBytes = await readFile(new URL('../src/data/khmer-calendar-data-0.5.2.json', import.meta.url));
 const storageMap = new Map();
 globalThis.localStorage = {
   getItem: k => storageMap.get(k) ?? null,
@@ -66,7 +66,7 @@ test('second Asadh, festival offsets, weekday occurrence and anniversary rules s
   assert.ok(!RecurringEvents.forYear(1978).some(e => e.id === victory.id));
 });
 
-test('all 113 app definitions yield 30,371 unique in-year occurrences across 401 years', () => {
+test('all 114 app definitions yield 30,545 unique in-year occurrences across 401 years', () => {
   let count = 0;
   const families = new Set();
   for (let year = 1800; year <= 2200; year++) {
@@ -82,22 +82,22 @@ test('all 113 app definitions yield 30,371 unique in-year occurrences across 401
     assert.equal(result.dates.length, result.days);
     assert.equal(result.start.iso, result.dates[0].iso);
   }
-  assert.equal(count, 30371);
+  assert.equal(count, 30545);
   assert.equal(families.size, 7);
 });
 
 test('canonical Schema v3 catalog integrity and checksum match specification', () => {
-  assert.equal(sha(catalogBytes), '0cfe85d37d2ff22ead2559e106b965552853e40e59e5ef7ec795fd1f8975653e');
+  assert.equal(sha(catalogBytes), '7fd450efe148be7a9ba9535638b82f1eb99ca3aa6d3e1f0e1a1d1f0aeb35b32d');
   assert.equal(calendarCatalog.schemaVersion, 3);
-  assert.equal(calendarCatalog.dataVersion, '0.5.0');
-  assert.equal(calendarCatalog.events.length, 139);
+  assert.equal(calendarCatalog.dataVersion, '0.5.2');
+  assert.equal(calendarCatalog.events.length, 141);
 
   const recurring = calendarCatalog.events.filter(e => e.rule);
   const staticEvents = calendarCatalog.events.filter(e => e.dates);
-  assert.equal(recurring.length, 113);
-  assert.equal(staticEvents.length, 26);
+  assert.equal(recurring.length, 114);
+  assert.equal(staticEvents.length, 27);
   assert.equal(staticEvents.filter(e => e.kind === 'traditional').length, 0);
-  assert.equal(staticEvents.filter(e => e.kind === 'historical').length, 26);
+  assert.equal(staticEvents.filter(e => e.kind === 'historical').length, 27);
 
   assert.equal(calendarCatalog.holidayCalendars.length, 12);
   assert.deepEqual(calendarCatalog.holidayCalendars.map(c => c.year), [2016, 2017, 2018, 2019, 2020, 2021, 2022, 2023, 2024, 2025, 2026, 2027]);
@@ -112,7 +112,7 @@ test('canonical Schema v3 catalog integrity and checksum match specification', (
     { eventId: 'chinese_qingming_festival', year: 2029 },
     { eventId: 'chinese_zongzi_festival', year: 2013 }
   ]);
-  assert.equal(calendarCatalog.sources.length, 46);
+  assert.equal(calendarCatalog.sources.length, 65);
   assert.equal(calendarCatalog.eventCalendars.length, 0);
 
   // Schema v3 verified newYearArrivals catalog
@@ -159,6 +159,21 @@ test('static date-backed events match their exact dates across 2000-2030', () =>
   assert.ok(y2023.some(e => e.id === 'static_koh_ker_inscribed_on_the_unesco_world_heritage_lis' && e.date === '2023-09-17'));
   const y2024 = EventRepository.getYearEvents(2024);
   assert.ok(y2024.some(e => e.id === 'static_krama_inscribed_on_the_representative_list_of_the_' && e.date === '2024-12-04'));
+});
+
+test('Traditional Khmer wedding inscription precedes its annual observance', () => {
+  const inscriptionDay = EventRepository.getYearEvents(2026).filter(e => e.date === '2026-12-02').map(e => e.id);
+  assert.ok(inscriptionDay.includes('static_traditional_khmer_wedding_unesco'));
+  assert.ok(!inscriptionDay.includes('traditional_khmer_wedding_unesco'));
+  assert.ok(inscriptionDay.includes('tug_of_war_unesco'));
+
+  const firstAnniversary = EventRepository.getYearEvents(2027).filter(e => e.date === '2027-12-02');
+  assert.deepEqual(firstAnniversary.map(e => e.id).filter(id => id.endsWith('_unesco')).sort(), ['traditional_khmer_wedding_unesco', 'tug_of_war_unesco']);
+  assert.ok(firstAnniversary.find(e => e.id === 'traditional_khmer_wedding_unesco').titleEn.endsWith('· 1st'));
+
+  const wedding2031 = EventRepository.getYearEvents(2031).find(e => e.id === 'traditional_khmer_wedding_unesco');
+  assert.equal(wedding2031.date, '2031-12-02');
+  assert.ok(wedding2031.titleKm.includes('៥')); // 2031 - 2026 = 5
 });
 
 test('historical King Sihamoni birthday overrides apply 3-day celebrations from 2005 to 2019 and 1-day from 2020 onward', () => {
@@ -310,7 +325,7 @@ test('all 12 official government holiday calendars (2016–2027) apply public ho
 test('bundled knowledge covers every catalog event with complete bilingual entries', async () => {
   const { knowledgeById } = await server.ssrLoadModule('/src/data/RecurringEvents.ts');
   assert.deepEqual(new Set(calendarCatalog.events.map(e => e.id)), new Set(knowledgeById.keys()));
-  assert.equal(knowledgeById.size, 139);
+  assert.equal(knowledgeById.size, 141);
   for (const entry of knowledgeById.values()) {
     assert.ok(entry.id && entry.category, `Knowledge entry ${entry.id} needs id and category`);
     assert.ok(entry.nameKm && entry.nameEn, `Knowledge entry ${entry.id} needs both names`);
@@ -586,6 +601,12 @@ test('event details dialog renders clean categories and descriptions without raw
   const summaryKmIdx = learnHtml.indexOf(escapeHtml(entry.summaryKm));
   assert.ok(summaryEnIdx >= 0 && summaryKmIdx >= 0, 'Both language summaries render');
   assert.ok(summaryEnIdx < summaryKmIdx, 'English summary must lead when the app is English');
+  // Only the body scrolls: the header sits before it and the actions after it (layout checked in android-sync-browser).
+  const headerIdx = learnHtml.indexOf('class="learn-more-header"');
+  const bodyIdx = learnHtml.indexOf('class="learn-more-body"');
+  const actionsIdx = learnHtml.indexOf('class="learn-more-actions"');
+  assert.ok(headerIdx >= 0 && headerIdx < bodyIdx && bodyIdx < learnHtml.indexOf(escapeHtml(constDay.titleEn)), 'Title is inside the scrolling body');
+  assert.ok(summaryKmIdx < actionsIdx && learnHtml.indexOf('Ask AI') > actionsIdx, 'Summaries scroll above the pinned actions');
   assert.ok(learnHtml.includes('Ask AI'), 'Ask AI action present');
   assert.ok(learnHtml.includes('Opens in external browser'), 'External-browser hint labels the open-in-new icon');
   assert.equal(buildOnlineSearchQuery(constDay, false), 'Constitution Day · 33rd Cambodia history and significance');

@@ -8,7 +8,7 @@
 [![License: Apache-2.0](https://img.shields.io/github/license/RSG-KH/khmer-calendar-pwa?color=blue)](LICENSE)
 [![PWA · offline-first](https://img.shields.io/badge/PWA-offline--first-5a0fc8)](https://rsg-kh.github.io/khmer-calendar-pwa/)
 [![Engine 0.6.0](https://img.shields.io/badge/engine-khmer--calendar--engine%200.6.0-2b8a3e)](https://github.com/RSG-KH/khmer-calendar-engine)
-[![Catalog 0.5.2](https://img.shields.io/badge/catalog-khmer--calendar--manager%200.5.2-0366d6)](https://github.com/RSG-KH/khmer-calendar-manager)
+[![Catalog 0.6.1](https://img.shields.io/badge/catalog-khmer--calendar--manager%200.6.1-0366d6)](https://github.com/RSG-KH/khmer-calendar-manager)
 
 Khmer lunar dates, Buddhist holy days, Cambodian holidays and your personal events, in Khmer and English. Made for phones, tablets and desktops, with an interface inspired by iOS.
 
@@ -75,9 +75,10 @@ See [Chrome's desktop installation guide](https://support.google.com/chrome/answ
 ## Good to know
 
 - Works offline after the first full online load in your browser or installed app.
-- Browse years **1800–2200**. Recurring observances and holy days are calculated on-device; official public-holiday calendars cover **2016–2027**, and date-backed historical milestones appear at their recorded dates (**1886–2026** in catalog 0.5.2).
+- Browse years **1800–2200** with recurring observances and Buddhist holy days calculated on-device. Catalog **0.6.1** covers official public holidays for **2016–2027** and records 27 historical milestones spanning **1886–2026**.
 - Commemorations show their anniversary count in both languages — ខួបលើកទី៤៧ in Khmer and **· 47th** with English ordinal suffixes.
-- Every catalog event carries a curated bilingual knowledge summary: tap an event, then **Learn more**. **Ask AI** / **សួរ AI** opens your browser on a Google AI-mode search for that event only when you tap it.
+- Tap an event, then **Learn more** to read its cultural summary offline. The app includes Khmer and English summaries for all 142 catalog events. **Ask AI** / **សួរ AI** opens a Google AI-mode search in the selected language.
+- On April 13–16 and August 17–21, 2020, event details explain why Cambodia postponed Khmer New Year leave. The explanation appears in your selected language where the decree citation usually appears. On the April observances, **Learn more** and **Ask AI** cover the selected festival day. On the August holidays, **Learn more** explains offline why the days off moved and how people could still celebrate at home. **Ask AI** includes the selected date and asks about the postponed leave and its compensation.
 - Your events and settings stay on your device. No account or sync; clearing app/site data removes them.
 - Personal events can repeat every X days, weekly, monthly or yearly, with a required end date and a preview. Choose how to handle missing month-end or leap-day dates; editing or deleting applies to the whole series.
 - Personal event times display both your device's local time zone and Cambodia time (UTC+7) in event details when local time differs from Cambodia time, including date shifts across midnight. Lists show time before the title and the active time zone below it. Holidays display as “Observance · Holiday” / “ពិធី និងទិវា · ថ្ងៃឈប់សម្រាក”.

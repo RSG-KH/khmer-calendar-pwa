@@ -13,13 +13,14 @@ const server = await createServer({ server: { middlewareMode: true, ws: false },
 after(() => server.close());
 const { KhmerCalendar, calendarEngine, toEpochDay, fromEpochDay } = await server.ssrLoadModule('/src/domain/KhmerCalendar.ts');
 const { KhmerDateDetails } = await server.ssrLoadModule('/src/domain/KhmerDateDetails.ts');
-const { RecurringEvents, calendarCatalog } = await server.ssrLoadModule('/src/data/RecurringEvents.ts');
-const { EventRepository } = await server.ssrLoadModule('/src/data/EventRepository.ts');
+const { RecurringEvents, calendarCatalog, parseCatalog, parseKnowledge, parseHolidaySummaries, parseArrivalClock } = await server.ssrLoadModule('/src/data/RecurringEvents.ts');
+const { EventRepository, evaluateCatalogYear } = await server.ssrLoadModule('/src/data/EventRepository.ts');
 const { holyDayLotus } = await server.ssrLoadModule('/src/ui/HolyDayLotus.ts');
 const { Storage, DEFAULT_SETTINGS } = await server.ssrLoadModule('/src/data/Storage.ts');
-const { L } = await server.ssrLoadModule('/src/data/i18n.ts');
+const { L, CalendarWords } = await server.ssrLoadModule('/src/data/i18n.ts');
 
-const catalogBytes = await readFile(new URL('../src/data/khmer-calendar-data-0.5.2.json', import.meta.url));
+const catalogBytes = await readFile(new URL('../src/data/khmer-calendar-data-0.6.1.json', import.meta.url));
+const knowledgeBytes = await readFile(new URL('../src/data/event-knowledge.json', import.meta.url));
 const storageMap = new Map();
 globalThis.localStorage = {
   getItem: k => storageMap.get(k) ?? null,
@@ -66,7 +67,7 @@ test('second Asadh, festival offsets, weekday occurrence and anniversary rules s
   assert.ok(!RecurringEvents.forYear(1978).some(e => e.id === victory.id));
 });
 
-test('all 114 app definitions yield 30,545 unique in-year occurrences across 401 years', () => {
+test('all 115 recurring definitions yield 30,543 in-year occurrences across 401 years', () => {
   let count = 0;
   const families = new Set();
   for (let year = 1800; year <= 2200; year++) {
@@ -82,19 +83,54 @@ test('all 114 app definitions yield 30,545 unique in-year occurrences across 401
     assert.equal(result.dates.length, result.days);
     assert.equal(result.start.iso, result.dates[0].iso);
   }
-  assert.equal(count, 30545);
+  assert.equal(count, 30543);
   assert.equal(families.size, 7);
 });
 
-test('canonical Schema v3 catalog integrity and checksum match specification', () => {
-  assert.equal(sha(catalogBytes), '7fd450efe148be7a9ba9535638b82f1eb99ca3aa6d3e1f0e1a1d1f0aeb35b32d');
-  assert.equal(calendarCatalog.schemaVersion, 3);
-  assert.equal(calendarCatalog.dataVersion, '0.5.2');
-  assert.equal(calendarCatalog.events.length, 141);
+test('canonical Schema v4 catalog integrity and checksum match specification', () => {
+  assert.equal(catalogBytes.length, 135353);
+  assert.equal(sha(catalogBytes), '60fb4e956dc5d574daae4271205b355de523607e12a27b22224c726efee550ee');
+  assert.equal(knowledgeBytes.length, 117044);
+  assert.equal(sha(knowledgeBytes), 'afbc4963bd80c112217e46006c89d41fa260114e495aab376345712ffe60aa2e');
+  const rawCatalog = JSON.parse(catalogBytes.toString('utf8'));
+  const rawKnowledge = JSON.parse(knowledgeBytes.toString('utf8'));
+  assert.equal(rawCatalog.schemaVersion, 4);
+  assert.equal(rawCatalog.dataVersion, '0.6.1');
+  assert.equal(rawCatalog.eventCalendars, undefined);
+  assert.ok(rawCatalog.holidayNotes && typeof rawCatalog.holidayNotes.pchum === 'string');
+  const noteId = 'khmer_new_year_leave_2020';
+  assert.deepEqual(Object.keys(rawCatalog.holidayNotes[noteId]).sort(), ['en', 'km', 'question']);
+  assert.deepEqual(rawCatalog.holidayNotes[noteId].question, {
+    en: 'Why did Cambodia postpone Khmer New Year leave for April 13–16, 2020, and grant compensatory leave on August 17–21?',
+    km: 'ហេតុអ្វីបានជារាជរដ្ឋាភិបាលកម្ពុជាលើកពេលឈប់សម្រាកបុណ្យចូលឆ្នាំថ្មីពីថ្ងៃទី១៣ ដល់ថ្ងៃទី១៦ ខែមេសា ឆ្នាំ២០២០ ហើយកំណត់យកថ្ងៃទី១៧ ដល់ថ្ងៃទី២១ ខែសីហា ជាថ្ងៃឈប់សម្រាកសង ?'
+  });
+  const referenced = rawCatalog.holidayCalendars.flatMap(c =>
+    c.holidays.filter(h => h.noteId === noteId).map(h => [c.year, h.id]));
+  const expectedIds = ['2020_khmer_new_year_1', '2020_khmer_new_year_2_1', '2020_khmer_new_year_2_2', '2020_khmer_new_year_3',
+    ...[1, 2, 3, 4, 5].map(i => `2020_khmer_new_year_compensatory_${i}`)];
+  assert.deepEqual(referenced, expectedIds.map(id => [2020, id]));
+  assert.equal(rawCatalog.sources.filter(s => typeof s.referenceKm === 'string').length, 15);
+  assert.ok(rawCatalog.events.filter(e => e.rule).every(e => e.rule.id === undefined));
+  assert.equal(rawKnowledge.formatVersion, 2);
+  assert.deepEqual(Object.keys(rawKnowledge).sort(), ['entries', 'formatVersion', 'holidayEntries', 'provenance']);
+  assert.equal(rawKnowledge.holidayEntries.length, 1);
+  const [article] = rawKnowledge.holidayEntries;
+  assert.deepEqual(Object.keys(article).sort(), ['holidayIds', 'summary_en', 'summary_km', 'year']);
+  assert.equal(article.year, 2020);
+  assert.deepEqual([...article.holidayIds].sort(), expectedIds.slice(4));
+  const legacyCompanion = { formatVersion: 2, provenance: rawKnowledge.provenance, entries: rawKnowledge.entries };
+  assert.deepEqual(parseKnowledge(legacyCompanion), parseKnowledge(rawKnowledge));
+  assert.equal(parseHolidaySummaries(legacyCompanion, calendarCatalog).size, 0);
+  assert.equal(rawKnowledge.provenance.catalogDataVersion, '0.6.1');
+  assert.ok(rawKnowledge.entries.every(entry => entry.name_km === undefined && entry.name_en === undefined));
+
+  assert.equal(calendarCatalog.schemaVersion, 4);
+  assert.equal(calendarCatalog.dataVersion, '0.6.1');
+  assert.equal(calendarCatalog.events.length, 142);
 
   const recurring = calendarCatalog.events.filter(e => e.rule);
   const staticEvents = calendarCatalog.events.filter(e => e.dates);
-  assert.equal(recurring.length, 114);
+  assert.equal(recurring.length, 115);
   assert.equal(staticEvents.length, 27);
   assert.equal(staticEvents.filter(e => e.kind === 'traditional').length, 0);
   assert.equal(staticEvents.filter(e => e.kind === 'historical').length, 27);
@@ -112,10 +148,9 @@ test('canonical Schema v3 catalog integrity and checksum match specification', (
     { eventId: 'chinese_qingming_festival', year: 2029 },
     { eventId: 'chinese_zongzi_festival', year: 2013 }
   ]);
-  assert.equal(calendarCatalog.sources.length, 65);
-  assert.equal(calendarCatalog.eventCalendars.length, 0);
+  assert.equal(calendarCatalog.sources.length, 72);
 
-  // Schema v3 verified newYearArrivals catalog
+  // Schema v4 verified newYearArrivals catalog
   assert.ok(calendarCatalog.newYearArrivals);
   assert.equal(calendarCatalog.newYearArrivals.length, 19);
   assert.deepEqual(
@@ -200,14 +235,18 @@ test('historical King Sihamoni birthday overrides apply 3-day celebrations from 
 });
 
 test('all 12 official government holiday calendars (2016–2027) apply public holiday status and sub-decree citations', () => {
+  const annualHolidayCounts = [28, 27, 28, 28, 23, 21, 21, 21, 23, 22, 22, 22];
+  const activeDates = new Set();
   for (let year = 2016; year <= 2027; year++) {
     const yearEvents = EventRepository.getYearEvents(year);
     const holidays = yearEvents.filter(e => e.kind === 'HOLIDAY');
-    assert.ok(holidays.length >= 21, `Year ${year} should have at least 21 official holiday records`);
+    assert.equal(holidays.length, annualHolidayCounts[year - 2016], `Active holiday records in ${year}`);
+    for (const h of holidays) activeDates.add(h.date);
     assert.ok(holidays.every(e => e.basis === 'official'));
     assert.ok(holidays.every(e => e.sourceIds && e.sourceIds.length > 0));
     assert.ok(holidays.some(e => e.citation && (e.citation.includes('Anukret') || e.citation.includes('calendar') || e.citation.includes('Sub-decree'))));
   }
+  assert.equal(activeDates.size, 281);
 
   // Verify sub-decree citations specifically
   assert.equal(EventRepository.getYearEvents(2016).find(e => e.kind === 'HOLIDAY')?.citation, '📜 Anukret No. 137 ANKr.BK, 01 October 2015, signed by Prime Minister Hun Sen');
@@ -218,7 +257,7 @@ test('all 12 official government holiday calendars (2016–2027) apply public ho
   assert.equal(EventRepository.getYearEvents(2021).find(e => e.kind === 'HOLIDAY')?.citation, '📜 Anukret No. 131 ANKr.BK, 26 August 2020, signed by Prime Minister Hun Sen');
   assert.equal(EventRepository.getYearEvents(2022).find(e => e.kind === 'HOLIDAY')?.citation, '📜 Anukret No. 145 ANKr.BK, 19 August 2021, signed by Prime Minister Hun Sen');
   assert.equal(EventRepository.getYearEvents(2023).find(e => e.kind === 'HOLIDAY')?.citation, '📜 Anukret No. 166 ANKr.BK, 12 August 2022, signed by Prime Minister Hun Sen');
-  assert.equal(EventRepository.getYearEvents(2024).find(e => e.kind === 'HOLIDAY')?.citation, '📜 Anukret No. 230 ANKr.BK, 18 August 2023, signed by Prime Minister Hun Sen');
+  assert.equal(EventRepository.getYearEvents(2024).find(e => e.kind === 'HOLIDAY')?.citation, '📜 Anukret No. 230 ANKr.BK, 07 August 2023, signed by Prime Minister Hun Sen');
   assert.equal(EventRepository.getYearEvents(2027).find(e => e.kind === 'HOLIDAY')?.citation, '📜 Anukret No. 198 ANKr.BK, 16 September 2026, signed by Prime Minister Hun Manet');
 
   // Verify observances and holy days do not have official citations or provenance notes
@@ -236,10 +275,8 @@ test('all 12 official government holiday calendars (2016–2027) apply public ho
     const yearEvents = EventRepository.getYearEvents(year);
     const holidays = yearEvents.filter(e => e.kind === 'HOLIDAY');
     for (const h of holidays) {
-      const duplicateObservance = yearEvents.find(e => e.date === h.date && e.kind === 'OBSERVANCE' && (
-        e.id === h.id ||
-        (e.id.includes(h.id) || h.id.includes(e.id))
-      ));
+      const duplicateObservance = yearEvents.find(e =>
+        e.date === h.date && e.kind === 'OBSERVANCE' && e.id === (h.eventId ?? h.id));
       assert.equal(
         duplicateObservance,
         undefined,
@@ -253,8 +290,9 @@ test('all 12 official government holiday calendars (2016–2027) apply public ho
   assert.equal(kny2026.length, 3);
   assert.equal(kny2026[0].titleEn, 'Khmer New Year – Moha Sankranta 10:48 AM (Official time)');
   assert.equal(kny2026[0].titleKm, 'ពិធី​បុណ្យ​ចូល​ឆ្នាំ​ថ្មី ប្រពៃណី​ជាតិ – មហា​សង្ក្រាន្ត ម៉ោង ១០:៤៨ ព្រឹក (ម៉ោងផ្លូវការ)');
-  assert.equal(kny2026[1].titleEn, 'Khmer New Year - Veareak Vanabat');
-  assert.equal(kny2026[2].titleEn, 'Khmer New Year - Veareak Laeung Sak');
+  assert.equal(kny2026[1].titleEn, 'Khmer New Year – Veareak Vanabat');
+  assert.equal(kny2026[1].titleKm, 'ពិធី​បុណ្យ​ចូល​ឆ្នាំ​ថ្មី ប្រពៃណី​ជាតិ – វារៈ​វ័ន​បត');
+  assert.equal(kny2026[2].titleEn, 'Khmer New Year – Veareak Laeung Sak');
 
   // Verify Moha Sangkran arrival time across benchmark years (evidenced TVK vs engine estimate)
   const kny1997 = EventRepository.getYearEvents(1997).find(e => e.id === 'khmer_new_year_1');
@@ -275,13 +313,14 @@ test('all 12 official government holiday calendars (2016–2027) apply public ho
   const { minuteOfDay, hour, minute } = calendarEngine.newYear(2027).arrivalEstimate;
   assert.deepEqual({ minuteOfDay, hour, minute }, { minuteOfDay: 1008, hour: 16, minute: 48 });
 
-  // Verify 100% explicit eventId linkage and 0 mismatches across all 12 holiday calendars
+  // The five compensatory leave dates have their own titles and no cultural event link.
   const catalogEventIds = new Set(calendarCatalog.events.map(e => e.id));
-  for (const cal of calendarCatalog.holidayCalendars) {
-    for (const h of cal.holidays) {
-      assert.ok(h.eventId, `Holiday ${h.id} in ${cal.year} must have explicit eventId`);
-      assert.ok(catalogEventIds.has(h.eventId), `Holiday eventId ${h.eventId} must exist in events catalog`);
-    }
+  const storedHolidays = calendarCatalog.holidayCalendars.flatMap(cal => cal.holidays);
+  assert.equal(storedHolidays.length, 290);
+  assert.deepEqual(storedHolidays.filter(h => !h.eventId).map(h => h.id),
+    [1, 2, 3, 4, 5].map(day => `2020_khmer_new_year_compensatory_${day}`));
+  for (const h of storedHolidays.filter(h => h.eventId)) {
+    assert.ok(catalogEventIds.has(h.eventId), `Holiday eventId ${h.eventId} must exist in events catalog`);
   }
 
   // Verify sources contain no raw SHA-256 build provenance strings
@@ -322,13 +361,98 @@ test('all 12 official government holiday calendars (2016–2027) apply public ho
   assert.equal(nov9_2028.anniversaryBase, 1953);
 });
 
-test('bundled knowledge covers every catalog event with complete bilingual entries', async () => {
+test('2018 Remembrance Day and 2024 Peace Day merge with their own bilingual decree citations', () => {
+  for (const [date, id, decree] of [
+    ['2018-05-20', 'national_day_of_remembrance', 'subdecree-19-ankr-bk-2018'],
+    ['2024-12-29', 'peace_day_cambodia', 'subdecree-01-ankr-bk-2024']
+  ]) {
+    const events = EventRepository.getYearEvents(Number(date.slice(0, 4)));
+    const rows = events.filter(e => e.date === date && e.eventId === id);
+    assert.equal(rows.length, 1);
+    const [holiday] = rows;
+    assert.equal(holiday.id, id);
+    assert.equal(holiday.kind, 'HOLIDAY');
+    assert.equal(holiday.basis, 'official');
+    assert.ok(holiday.sourceIds.includes(decree));
+    const source = calendarCatalog.sources.find(s => s.id === decree);
+    assert.equal(holiday.citationEn, source.reference);
+    assert.equal(holiday.citationKm, source.referenceKm);
+  }
+});
+
+test('2020 postponed leave preserves April observances and gives the five August holidays their own identity', () => {
+  const events = EventRepository.getYearEvents(2020);
+  const cancelled = calendarCatalog.holidayCalendars.find(c => c.year === 2020).holidays.filter(h => h.status === 'cancelled');
+  const aprilDates = ['2020-04-13', '2020-04-14', '2020-04-15', '2020-04-16'];
+  assert.deepEqual(cancelled.flatMap(h => h.dates).sort(), aprilDates);
+  const decree = 'subdecree-101-ankr-bk-2020';
+  assert.ok(cancelled.every(h => h.sourceIds.includes(decree) && h.sourceIds.includes('subdecree-112-ankr-bk-2020')));
+  assert.ok(!events.some(e => aprilDates.includes(e.date) && e.kind === 'HOLIDAY'));
+
+  const newYear = events.filter(e => e.eventId?.startsWith('khmer_new_year_'));
+  assert.deepEqual(newYear.map(e => e.date), aprilDates);
+  assert.deepEqual(newYear.map(e => e.id), ['khmer_new_year_1', 'khmer_new_year_2', 'khmer_new_year_2', 'khmer_new_year_3']);
+  assert.ok(newYear.every(e => e.kind === 'OBSERVANCE' && !e.citation && !e.sourceIds.includes(decree)));
+  assert.equal(newYear[0].titleEn, 'Khmer New Year – Moha Sankranta 8:48 PM (Official time)');
+  assert.match(newYear[0].titleKm, /៨:៤៨.*ម៉ោងផ្លូវការ/);
+  assert.ok(newYear[0].sourceIds.includes('arrival-tvk-2020'));
+  assert.ok(newYear.slice(1).every(e => !e.sourceIds.some(id => id.startsWith('arrival-'))));
+
+  const source = calendarCatalog.sources.find(s => s.id === decree);
+  for (let day = 17; day <= 21; day++) {
+    const holidays = events.filter(e => e.date === `2020-08-${day}` && e.kind === 'HOLIDAY');
+    assert.equal(holidays.length, 1);
+    const [holiday] = holidays;
+    assert.equal(holiday.id, `2020_khmer_new_year_compensatory_${day - 16}`);
+    assert.equal(holiday.eventId, undefined);
+    assert.equal(holiday.titleEn, 'Khmer New Year Compensatory Holiday');
+    assert.equal(holiday.titleKm, 'ថ្ងៃ\u200bឈប់\u200bសម្រាក\u200bសង សម្រាប់\u200bពិធី\u200bបុណ្យ\u200bចូល\u200bឆ្នាំ\u200bថ្មី ប្រពៃណី\u200bជាតិ');
+    assert.deepEqual(holiday.sourceIds, [decree]);
+    assert.equal(holiday.citationEn, source.reference);
+    assert.equal(holiday.citationKm, source.referenceKm);
+  }
+});
+
+test('Population Day switches identity in 2026 and Child Labour Day starts with the 2002 recorded observance', () => {
+  const populationEvents = year => EventRepository.getYearEvents(year).filter(e => e.id.endsWith('_population_day'));
+  assert.deepEqual(populationEvents(1989), []);
+  for (const year of [1990, 2025, 2026, 2027]) {
+    const rows = populationEvents(year);
+    assert.equal(rows.length, 1);
+    const [event] = rows;
+    assert.equal(event.id, year <= 2025 ? 'world_population_day' : 'national_population_day');
+    assert.equal(event.titleEn, year <= 2025 ? 'World Population Day' : 'National Population Day and World Population Day');
+    assert.equal(event.titleKm, year <= 2025 ? 'ទិវា​ប្រជាជន​ពិភព​លោក' : 'ទិវា​ជាតិ​ប្រជាជន និង​ទិវា​ប្រជាជន​ពិភព​លោក');
+    assert.equal(event.date, `${year}-07-11`);
+    assert.ok(event.sourceIds.includes('un-world-population-day'));
+    assert.equal(event.sourceIds.includes('cambodia-national-population-day-2026'), year >= 2026);
+  }
+
+  const childLabourEvents = year => EventRepository.getYearEvents(year).filter(e => e.id.endsWith('world_day_against_child_labour'));
+  assert.deepEqual(childLabourEvents(2001), []);
+  for (const year of [2002, 2003, 2026]) {
+    const rows = childLabourEvents(year);
+    assert.equal(rows.length, 1);
+    const [event] = rows;
+    assert.equal(event.id, year === 2002 ? 'static_happy_world_day_against_child_labour' : 'world_day_against_child_labour');
+    assert.equal(event.basis, year === 2002 ? 'recorded' : 'calculated');
+    assert.equal(event.date, `${year}-06-12`);
+    assert.equal(event.titleEn, 'World Day Against Child Labour');
+    assert.equal(event.titleKm, 'ទិវា​ពិភព​លោក​ប្រឆាំង​ពលកម្ម​កុមារ');
+    assert.ok(event.sourceIds.includes('ilo-world-day-against-child-labour-2002'));
+  }
+});
+
+test('bundled knowledge covers every catalog event with complete formatVersion 2 entries', async () => {
   const { knowledgeById } = await server.ssrLoadModule('/src/data/RecurringEvents.ts');
   assert.deepEqual(new Set(calendarCatalog.events.map(e => e.id)), new Set(knowledgeById.keys()));
-  assert.equal(knowledgeById.size, 141);
+  assert.equal(knowledgeById.size, 142);
+  assert.equal(knowledgeById.get('world_population_day').category, 'global_observance');
+  assert.equal(knowledgeById.get('national_population_day').category, 'national_history');
   for (const entry of knowledgeById.values()) {
     assert.ok(entry.id && entry.category, `Knowledge entry ${entry.id} needs id and category`);
-    assert.ok(entry.nameKm && entry.nameEn, `Knowledge entry ${entry.id} needs both names`);
+    assert.equal(entry.nameKm, undefined, `Knowledge v2 entry ${entry.id} omits redundant nameKm`);
+    assert.equal(entry.nameEn, undefined, `Knowledge v2 entry ${entry.id} omits redundant nameEn`);
     assert.ok(entry.summaryKm && entry.summaryEn, `Knowledge entry ${entry.id} needs both summaries`);
   }
 });
@@ -369,7 +493,7 @@ test('lotus variants follow engine holy and shaving flags, including short wanin
   assert.ok(examples.has('8:false:true'));
 });
 
-test('event details dialog renders clean categories and descriptions without raw SHA-256 provenance notes', async () => {
+test('event details dialog renders clean categories and descriptions without raw SHA-256 provenance notes', async t => {
   class MockElement extends EventTarget {
     constructor(tag) {
       super();
@@ -380,9 +504,10 @@ test('event details dialog renders clean categories and descriptions without raw
       this.style = { setProperty() {}, removeProperty() {} };
     }
     get innerHTML() { return this._html; }
-    set innerHTML(val) { this._html = val; }
+    set innerHTML(val) { this._html = val; this.searchButton = undefined; }
     contains(element) { return element === this || this.children.some(child => child.contains(element)); }
     querySelector(selector) {
+      if (selector === '.btn-search-online') return this.searchButton ??= new MockElement('button');
       const child = new MockElement('div');
       if (selector === '.date-details-header-badge') {
         Object.defineProperty(child, 'innerHTML', {
@@ -609,11 +734,249 @@ test('event details dialog renders clean categories and descriptions without raw
   assert.ok(summaryKmIdx < actionsIdx && learnHtml.indexOf('Ask AI') > actionsIdx, 'Summaries scroll above the pinned actions');
   assert.ok(learnHtml.includes('Ask AI'), 'Ask AI action present');
   assert.ok(learnHtml.includes('Opens in external browser'), 'External-browser hint labels the open-in-new icon');
-  assert.equal(buildOnlineSearchQuery(constDay, false), 'Constitution Day · 33rd Cambodia history and significance');
-  assert.equal(buildOnlineSearchQuery(constDay, true), `${constDay.titleKm} ប្រវត្តិ សារៈសំខាន់`);
+  assert.equal(buildOnlineSearchQuery(constDay, false), 'Constitution Day Cambodia history and significance');
+  assert.equal(buildOnlineSearchQuery(constDay, true), 'ទិវា\u200bប្រកាស\u200bរដ្ឋ\u200bធម្មនុញ្ញ ប្រវត្តិ សារៈសំខាន់');
+  const kny1 = EventRepository.getYearEvents(2026).find(e => e.id === 'khmer_new_year_1');
+  assert.equal(buildOnlineSearchQuery(kny1, false), 'Khmer New Year – Moha Sankranta Cambodia tradition and history');
+  assert.equal(buildOnlineSearchQuery(kny1, true), 'ពិធី\u200bបុណ្យ\u200bចូល\u200bឆ្នាំ\u200bថ្មី ប្រពៃណី\u200bជាតិ – មហា\u200bសង្ក្រាន្ត ប្រវត្តិ និងទំនៀមទម្លាប់');
+  // Shifted holiday entries resolve Learn more summaries and base search queries via eventId.
+  const shiftedHoliday = {
+    id: '2026_shifted_constitution_day',
+    eventId: 'constitution_day',
+    date: '2026-09-25',
+    titleKm: 'ថ្ងៃឈប់សម្រាកជំនួស',
+    titleEn: 'Substitute Constitution Day',
+    kind: 'HOLIDAY',
+    basis: 'official'
+  };
+  learnModal.open(shiftedHoliday, false);
+  assert.ok(learnModal.overlay.innerHTML.includes(escapeHtml(entry.summaryEn)));
+  assert.equal(buildOnlineSearchQuery(shiftedHoliday, false), 'Constitution Day Cambodia history and significance');
   // Global observances must not carry the Cambodia anchor.
   const newYearDay = EventRepository.getYearEvents(2026).find(e => e.id === 'new_year_day');
   assert.equal(buildOnlineSearchQuery(newYearDay, false), "New Year's Day history and significance");
+
+  const year2020 = EventRepository.getYearEvents(2020);
+  const april = year2020.filter(e => e.eventId?.startsWith('khmer_new_year_'));
+  const august = year2020.filter(e => e.id.startsWith('2020_khmer_new_year_compensatory_'));
+  const ordinary = EventRepository.getYearEvents(2021).find(e => e.id === 'khmer_new_year_1');
+  const holyDay = year2020.find(e => e.date === '2020-04-15' && e.kind === 'HOLY_DAY');
+  const context = JSON.parse(catalogBytes).holidayNotes.khmer_new_year_leave_2020;
+  const [augustArticle] = JSON.parse(knowledgeBytes).holidayEntries;
+
+  await t.test('the nine 2020 leave dates show the same localized note once in the primary citation block', () => {
+    assert.deepEqual(april.map(e => e.date), [13, 14, 15, 16].map(day => `2020-04-${day}`));
+    assert.deepEqual(august.map(e => e.date), [17, 18, 19, 20, 21].map(day => `2020-08-${day}`));
+    assert.match(context.en, /COVID-19.*Sub-Decree No\. 50.*Sub-Decree No\. 101/s);
+    assert.match(context.km, /កូវីដ.*អនុក្រឹត្យលេខ៥០.*អនុក្រឹត្យលេខ១០១/s);
+    assert.ok(ordinary && holyDay);
+    const sources2020 = calendarCatalog.sources.filter(s => ['subdecree-101-ankr-bk-2020', 'subdecree-112-ankr-bk-2020'].includes(s.id));
+    assert.equal(sources2020.length, 2);
+    const followingYear = calendarCatalog.sources.find(s => s.id === 'subdecree-131-ankr-bk-2021');
+    assert.ok(followingYear);
+
+    function primaryText(event, khmer) {
+      modal.open(event, khmer);
+      const html = modal.overlay.innerHTML;
+      const learnMore = html.indexOf('btn-ev-learn-more');
+      assert.ok(learnMore !== -1, `Missing Learn More action on ${event.date}`);
+      return html.slice(0, learnMore).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+    }
+
+    for (const khmer of [false, true]) {
+      const citation131 = khmer ? followingYear.referenceKm : followingYear.reference;
+      const holidayLabel = L.text('ui.holiday.253332', khmer);
+      const localized = escapeHtml(khmer ? context.km : context.en);
+      const opposite = escapeHtml(khmer ? context.en : context.km);
+      for (const event of [...april, ...august]) {
+        const text = primaryText(event, khmer);
+        const html = modal.overlay.innerHTML;
+        const citations = [...html.matchAll(/<div\b[^>]*class="[^"]*\bevent-citation\b[^"]*"[^>]*>([\s\S]*?)<\/div>/g)];
+        assert.deepEqual(citations.map(match => match[1].replace(/<[^>]*>/g, '').trim()), [localized], event.date);
+        assert.equal(html.split(localized).length - 1, 1, event.date);
+        assert.ok(!html.includes(opposite), event.date);
+        assert.ok(!html.includes(escapeHtml(augustArticle.summary_en)) && !html.includes(escapeHtml(augustArticle.summary_km)), event.date);
+        assert.ok(text.includes(localized), `Note must appear before Learn More on ${event.date}`);
+        for (const source of sources2020) {
+          assert.ok(!html.includes(escapeHtml(source.reference)), event.date);
+          assert.ok(!html.includes(escapeHtml(source.referenceKm)), event.date);
+        }
+        if (april.includes(event)) {
+          assert.equal(event.kind, 'OBSERVANCE');
+          assert.ok(text.includes(L.text(event.basis === 'calculated' ? 'rules.calculated_label' : 'ui.observance.5b9a87', khmer)), event.date);
+        } else {
+          assert.equal(event.kind, 'HOLIDAY');
+          assert.ok(text.includes(holidayLabel), event.date);
+        }
+        if (event.date === '2020-04-13') assert.match(text, khmer ? /៨:៤៨.*ម៉ោងផ្លូវការ/ : /8:48 PM \(Official time\)/);
+      }
+      assert.equal(ordinary.kind, 'HOLIDAY');
+      const regularText = primaryText(ordinary, khmer);
+      assert.ok(regularText.includes(holidayLabel) && regularText.includes(citation131), ordinary.date);
+      for (const text of [regularText, primaryText(holyDay, khmer)]) {
+        assert.ok(!text.includes(localized) && !text.includes(opposite));
+      }
+    }
+
+    // A different year's cancellation has no authored article and cites its own amendment.
+    const raw = JSON.parse(catalogBytes);
+    const calendar = raw.holidayCalendars.find(c => c.year === 2021);
+    const leave = calendar.holidays.find(h => h.eventId === ordinary.id && h.dates.includes(ordinary.date));
+    const amendment = {
+      id: 'test-leave-amendment', kind: 'government', publisher: 'Test publisher', title: 'Fixture amendment',
+      reference: 'Fixture amendment No. 27', referenceKm: 'អនុក្រឹត្យសាកល្បងលេខ ២៧'
+    };
+    const amendedCatalog = parseCatalog({
+      ...raw, sources: [...raw.sources, amendment],
+      holidayCalendars: [{ ...calendar, holidays: [{
+        ...leave, names: { en: 'Superseded leave title', km: 'ចំណងជើងសាកល្បង' },
+        status: 'cancelled', sourceIds: [amendment.id]
+      }] }]
+    });
+    const amended = evaluateCatalogYear(amendedCatalog, 2021).filter(e => e.eventId === ordinary.id);
+    assert.equal(amended.length, 1);
+    const [observance] = amended;
+    assert.equal(observance.date, ordinary.date);
+    assert.equal(observance.kind, 'OBSERVANCE');
+    assert.notEqual(observance.basis, 'official');
+    assert.equal(observance.titleEn, ordinary.titleEn);
+    assert.equal(observance.titleKm, ordinary.titleKm);
+    for (const khmer of [false, true]) {
+      const text = primaryText(observance, khmer);
+      assert.ok(text.includes(L.text('events.leave_cancelled', khmer)));
+      assert.ok(text.includes(khmer ? amendment.referenceKm : amendment.reference));
+      assert.ok(!text.includes(khmer ? followingYear.referenceKm : followingYear.reference));
+      assert.doesNotMatch(text, /COVID|កូវីដ|\b101\b|១០១/i);
+    }
+  });
+
+  function assertAskAiButton(expectedQuery, khmer) {
+    let search;
+    window.open = url => { search = new URL(url); return {}; };
+    try {
+      learnModal.overlay.querySelector('.btn-search-online').dispatchEvent(new Event('click'));
+      assert.ok(search, 'Ask AI opens a search');
+      assert.equal(search.searchParams.get('q'), expectedQuery);
+      assert.equal(search.searchParams.get('hl'), khmer ? 'km' : 'en');
+    } finally {
+      delete window.open;
+    }
+  }
+
+  await t.test('Learn More and Ask AI follow the April festival day and the tapped August compensatory date', () => {
+    for (const event of [...april, ...august]) {
+      for (const khmer of [false, true]) {
+        learnModal.open(event, khmer);
+        const html = learnModal.overlay.innerHTML;
+        assert.ok(html.includes(escapeHtml(khmer ? event.titleKm : event.titleEn)));
+        assert.ok(!html.includes(escapeHtml(context.en)) && !html.includes(escapeHtml(context.km)), event.date);
+        const summaries = [...html.matchAll(/<div lang="(?:km|en)"[^>]*>([\s\S]*?)<\/div>/g)].map(match => match[1].trim());
+        const query = buildOnlineSearchQuery(event, khmer);
+        if (event.kind === 'OBSERVANCE') {
+          const cultural = knowledgeById.get(event.id);
+          const expected = khmer ? [cultural.summaryKm, cultural.summaryEn] : [cultural.summaryEn, cultural.summaryKm];
+          assert.deepEqual(summaries, expected.map(escapeHtml), event.date);
+          const { names } = calendarCatalog.events.find(e => e.id === event.id);
+          assert.equal(query, khmer ? `${names.km} ប្រវត្តិ និងទំនៀមទម្លាប់` : `${names.en} Cambodia tradition and history`, event.date);
+        } else {
+          const expected = khmer ? [augustArticle.summary_km, augustArticle.summary_en] : [augustArticle.summary_en, augustArticle.summary_km];
+          assert.deepEqual(summaries, expected.map(escapeHtml), event.date);
+          const day = 17 + august.indexOf(event);
+          const date = CalendarWords.date(2020, 8, day, khmer);
+          assert.equal(query, `${date} — ${khmer ? context.question.km : context.question.en}`);
+        }
+        if (event.date === '2020-04-13') {
+          assert.match(html, khmer ? /៨:៤៨.*ម៉ោងផ្លូវការ/ : /8:48 PM \(Official time\)/);
+        } else {
+          assert.doesNotMatch(khmer ? event.titleKm : event.titleEn, /Official time|ម៉ោងផ្លូវការ/i);
+        }
+        assertAskAiButton(query, khmer);
+      }
+    }
+
+    learnModal.open(ordinary, false);
+    const regularFestival = knowledgeById.get(ordinary.id);
+    assert.ok(learnModal.overlay.innerHTML.includes(escapeHtml(regularFestival.summaryEn)));
+    assert.ok(learnModal.overlay.innerHTML.includes(escapeHtml(regularFestival.summaryKm)));
+  });
+
+  await t.test('public notes follow the evaluated holiday record, year, status and occurrence date', () => {
+    const raw = JSON.parse(catalogBytes);
+    const calendar = raw.holidayCalendars.find(c => c.year === 2020);
+    const augustLeave = calendar.holidays.find(h => h.id === august[0].id);
+    const extraMiddleDay = '2020-04-16'; // Laeung Sak is also observed on this date.
+    const withoutNote = { ...augustLeave, dates: [august[0].date, august[1].date] };
+    delete withoutNote.noteId;
+    const futureNote = { en: 'Replacement day granted by the new instrument.', km: 'ថ្ងៃឈប់សម្រាកសងតាមលិខិតថ្មី។' };
+    const futureQuestion = { en: 'Why was this replacement day granted?', km: 'ហេតុអ្វីបានជាផ្ដល់ថ្ងៃឈប់សម្រាកសងនេះ?' };
+    const futureYear = 2030;
+    const draft = { id: 'test-draft', eventId: april[1].eventId, dates: [extraMiddleDay], status: 'draft', noteId: 'khmer_new_year_leave_2020' };
+    const fixture = parseCatalog({
+      ...raw,
+      holidayNotes: { ...raw.holidayNotes, future_notice: futureNote, future_notice_with_query: { ...futureNote, question: futureQuestion } },
+      overrides: [...raw.overrides, { eventId: april[1].eventId, year: 2020, dates: ['2020-04-14', '2020-04-15', extraMiddleDay],
+        sourceId: calendar.sourceIds[0], reason: 'Test an extra cultural occurrence on a date with another leave record.' }],
+      holidayCalendars: [
+        { ...calendar, holidays: [...calendar.holidays.filter(h => h.id !== augustLeave.id), withoutNote, draft] },
+        { year: futureYear, coverage: 'partial', sourceIds: calendar.sourceIds, holidays: [
+          { ...withoutNote, dates: ['2030-08-17'], noteId: 'future_notice' },
+          { ...withoutNote, id: 'test-future-leave', dates: ['2030-08-18'], noteId: 'future_notice_with_query' }
+        ] }
+      ]
+    });
+    const modifiedYear = evaluateCatalogYear(fixture, 2020);
+    const differentDay = modifiedYear.find(e => e.eventId === april[1].eventId && e.date === extraMiddleDay);
+    const finalDay = modifiedYear.find(e => e.eventId === april[3].eventId && e.date === extraMiddleDay);
+    const reused = modifiedYear.find(e => e.id === augustLeave.id && e.date === august[0].date);
+    const otherDate = modifiedYear.find(e => e.id === augustLeave.id && e.date === august[1].date);
+    const pchum = year2020.find(e => e.id === 'pchum_ben_festival' && e.kind === 'HOLIDAY');
+    assert.ok(differentDay && finalDay && reused && otherDate && pchum);
+    assert.equal(differentDay.kind, 'OBSERVANCE');
+    assert.equal(differentDay.cancelledLeave, undefined);
+    assert.equal(reused.kind, 'HOLIDAY');
+    assert.deepEqual(finalDay.cancelledLeave?.displayNote, context);
+    assert.equal(typeof raw.holidayNotes.pchum, 'string');
+
+    // Use the public storage/repository path for a personal event sharing both a legal ID and a date.
+    Storage.saveCustomEventSync({ id: augustLeave.id, date: august[0].date, title: 'Personal reminder' });
+    const personal = EventRepository.forDate(august[0].date).find(e => e.kind === 'CUSTOM' && e.id === augustLeave.id);
+    Storage.deleteCustomEventSync(augustLeave.id);
+    assert.ok(personal);
+    for (const event of [ordinary, holyDay, differentDay, reused, otherDate, pchum, personal]) {
+      assert.equal(event.displayNote, undefined, event.id);
+      for (const khmer of [false, true]) {
+        modal.open(event, khmer);
+        const html = modal.overlay.innerHTML;
+        assert.ok(!html.includes(escapeHtml(context.en)) && !html.includes(escapeHtml(context.km)), event.id);
+        assert.ok(!html.includes(escapeHtml(raw.holidayNotes.pchum)), event.id);
+        if (event === pchum || event === reused) assert.ok(html.includes(escapeHtml(khmer ? event.citationKm : event.citationEn)), event.id);
+        assert.ok(!buildOnlineSearchQuery(event, khmer)?.includes(khmer ? context.question.km : context.question.en), event.id);
+        learnModal.open(event, khmer);
+        // The independent row still has its holiday knowledge by year/ID even when its legal display note is removed.
+        assert.equal(learnModal.overlay.innerHTML.includes(escapeHtml(augustArticle.summary_en)), event === reused, event.id);
+        assert.equal(learnModal.overlay.innerHTML.includes(escapeHtml(augustArticle.summary_km)), event === reused, event.id);
+      }
+    }
+
+    const holidays = evaluateCatalogYear(fixture, futureYear).filter(e => e.kind === 'HOLIDAY');
+    assert.deepEqual(holidays.map(e => e.date), ['2030-08-17', '2030-08-18']);
+    for (const [i, event] of holidays.entries()) {
+      for (const khmer of [false, true]) {
+        modal.open(event, khmer);
+        const note = khmer ? futureNote.km : futureNote.en;
+        assert.equal(modal.overlay.innerHTML.split(escapeHtml(note)).length - 1, 1, event.date);
+        learnModal.open(event, khmer);
+        assert.ok(!learnModal.overlay.innerHTML.includes(escapeHtml(note)), event.date);
+        assert.ok(!learnModal.overlay.innerHTML.includes(escapeHtml(augustArticle.summary_en)), event.date);
+        assert.ok(!learnModal.overlay.innerHTML.includes(escapeHtml(augustArticle.summary_km)), event.date);
+        const ordinaryQuery = khmer ? `${event.titleKm} ប្រវត្តិ និងអត្ថន័យ` : `${event.titleEn} history and significance`;
+        const selectedDate = CalendarWords.date(futureYear, 8, 18, khmer);
+        const expected = i === 0 ? ordinaryQuery : `${selectedDate} — ${khmer ? futureQuestion.km : futureQuestion.en}`;
+        assert.equal(buildOnlineSearchQuery(event, khmer), expected, event.date);
+        assertAskAiButton(expected, khmer);
+      }
+    }
+  });
 
   // 3. Date Details Dialog: Shaving Day 🙏 vs Holy Day Lotus (enabled vs disabled)
   const { DateDetailsDialogModal } = await server.ssrLoadModule('/src/ui/Modals.ts');
@@ -1044,4 +1407,171 @@ test('astrology settings gate zodiac and Ganzhi calculations in dialogs', async 
   // Cleanup settings
   Storage.saveSettings(DEFAULT_SETTINGS);
   Storage.saveBirthplace(previousPlace);
+});
+
+test('Sangkran clock and evidence follow the recorded date through multi-date corrections and relocated leave', () => {
+  const raw = JSON.parse(catalogBytes);
+  const dayOne = raw.events.find(e => e.id === 'khmer_new_year_1');
+  const arrival = raw.newYearArrivals.find(a => a.year === 2026);
+  const recorded = '2026-04-14';
+  const earlier = '2026-04-13';
+  const moved = '2026-08-17';
+  const correction = 'research-event-origins-2026-09-18';
+  const decree = 'subdecree-167-ankr-bk-2026';
+  function occurrences(dates, holidayDates, record = arrival) {
+    const fixture = parseCatalog({
+      ...raw,
+      events: [dayOne],
+      newYearArrivals: [record],
+      overrides: [{ eventId: dayOne.id, year: 2026, dates, sourceId: correction, reason: 'Test date correction' }],
+      holidayCalendars: [{ year: 2026, coverage: 'partial', sourceIds: [decree],
+        holidays: [{ id: '2026_khmer_new_year_1', eventId: dayOne.id, dates: holidayDates }] }]
+    });
+    return evaluateCatalogYear(fixture, 2026).filter(e => e.eventId === dayOne.id);
+  }
+
+  function checkClock(row, clock, sources) {
+    assert.equal(row.titleEn, dayOne.names.en + (clock === 'official' ? ' 10:48 AM (Official time)' : ''));
+    assert.equal(row.titleKm, dayOne.names.km + (clock === 'official' ? ' ម៉ោង ១០:៤៨ ព្រឹក (ម៉ោងផ្លូវការ)' : ''));
+    assert.deepEqual([...row.sourceIds].sort(), [...sources].sort());
+  }
+
+  const rows = occurrences([earlier, recorded], [recorded, moved]);
+  assert.deepEqual(rows.map(e => [e.date, e.id, e.basis]), [
+    [earlier, dayOne.id, 'corrected'],
+    [recorded, dayOne.id, 'official'],
+    [moved, '2026_khmer_new_year_1', 'official']
+  ]);
+  checkClock(rows[0], null, [...dayOne.sourceIds, correction]);
+  checkClock(rows[1], 'official', [...dayOne.sourceIds, correction, ...arrival.sourceIds, decree]);
+  checkClock(rows[2], null, [decree]);
+
+  const movedOnly = occurrences([moved], [recorded]);
+  assert.deepEqual(movedOnly.map(e => [e.date, e.id, e.basis]), [
+    [recorded, '2026_khmer_new_year_1', 'official'], [moved, dayOne.id, 'corrected']
+  ]);
+  checkClock(movedOnly[0], 'official', [decree, ...arrival.sourceIds]);
+  checkClock(movedOnly[1], null, [...dayOne.sourceIds, correction]);
+
+  const ceremony = { ...arrival, role: 'ceremony', localDate: moved, localTime: '09:01' };
+  const estimated = occurrences([earlier, recorded], [moved], ceremony);
+  assert.deepEqual(estimated.filter(e => e.titleEn.includes('(Estimated time)')).map(e => e.date), [recorded]);
+  assert.ok(estimated.every(e => !e.titleEn.includes('(Official time)') && !e.sourceIds.some(id => arrival.sourceIds.includes(id))));
+
+  const event = calendarCatalog.events.find(e => e.id === dayOne.id);
+  const recurring = RecurringEvents.fromDates(2026, [{ event, rule: event.rule, dates: [earlier, recorded, moved] }]);
+  assert.deepEqual(recurring.filter(e => e.en.includes('(Official time)')).map(e => e.date), [recorded]);
+  assert.deepEqual(recurring.filter(e => e.sourceIds.includes('arrival-tvk-2026')).map(e => e.date), [recorded]);
+});
+
+test('a cross-year correction wins a Sangkran date collision and preserves its cultural, correction, and arrival sources', () => {
+  const raw = JSON.parse(catalogBytes);
+  const dayOne = raw.events.find(e => e.id === 'khmer_new_year_1');
+  const arrival = raw.newYearArrivals.find(a => a.year === 2026);
+  const date = arrival.localDate;
+  const sourceId = 'research-event-origins-2026-09-18';
+  const override = { eventId: dayOne.id, year: 2027, dates: [date], sourceId, reason: 'Test cross-year correction' };
+
+  for (const [event, overrides, basis] of [
+    [dayOne, [override], 'corrected'],
+    [{ ...dayOne, dates: [date] }, [], 'recorded'],
+    [{ ...dayOne, dates: [date] }, [override], 'corrected']
+  ]) {
+    const fixture = parseCatalog({ ...raw, events: [event], overrides, holidayCalendars: [], newYearArrivals: [arrival] });
+    const rows = evaluateCatalogYear(fixture, 2026).filter(e => e.eventId === dayOne.id);
+    assert.deepEqual(rows.map(e => [e.date, e.kind, e.basis]), [[date, 'OBSERVANCE', basis]]);
+    const expectedSources = [...dayOne.sourceIds, ...arrival.sourceIds];
+    if (basis === 'corrected') expectedSources.push(sourceId);
+    assert.deepEqual([...rows[0].sourceIds].sort(), expectedSources.sort());
+    assert.match(rows[0].titleEn, /10:48 AM \(Official time\)$/);
+  }
+});
+
+test('Schema v4 parser, disputed arrivals, citations, cross-year overrides, and status guards behave strictly', () => {
+  assert.throws(
+    () => parseCatalog({ schemaVersion: 3, dataVersion: '0.5.2', sources: [], events: [], holidayCalendars: [], overrides: [] }),
+    /schemaVersion/
+  );
+  assert.throws(
+    () => parseKnowledge({ formatVersion: 1, entries: [] }),
+    /formatVersion/
+  );
+
+  assert.deepEqual(parseArrivalClock('09:05:30'), {
+    hour24: 9,
+    minute: 5,
+    second: 30,
+    minuteOfDay: 545,
+    precision: 'second'
+  });
+  assert.throws(() => parseArrivalClock('25:00'), /Invalid arrival localTime/);
+
+  const fixture = parseCatalog({
+    schemaVersion: 4,
+    dataVersion: '0.6.0-test',
+    sources: [
+      { id: 'gov-no-km-ref', kind: 'government', title: 'Gov Doc', publisher: 'RGC', reference: 'Ref EN Only', notes: 'Internal note never shown as citation' },
+      { id: 'override-src', kind: 'calendar', title: 'Override', publisher: 'RGC' }
+    ],
+    events: [
+      {
+        id: 'khmer_new_year_1',
+        kind: 'traditional',
+        names: { en: 'Khmer New Year – Moha Sankranta', km: 'មហាសង្ក្រាន្ត' },
+        sourceIds: [],
+        rule: { type: 'new_year_first' }
+      },
+      {
+        id: 'constitution_day',
+        kind: 'observance',
+        names: { en: 'Constitution Day', km: 'ទិវារដ្ឋធម្មនុញ្ញ' },
+        sourceIds: [],
+        rule: { type: 'solar', month: 9, day: 24 }
+      },
+      {
+        id: 'king_father_memorial_day',
+        kind: 'observance',
+        names: { en: 'King Father Memorial', km: 'ទិវាគោរពព្រះវិញ្ញាណក្ខន្ធ' },
+        sourceIds: [],
+        rule: { type: 'solar', month: 10, day: 15 }
+      }
+    ],
+    holidayCalendars: [
+      {
+        year: 2026,
+        coverage: 'partial',
+        sourceIds: ['gov-no-km-ref'],
+        holidays: [
+          { id: '2026_kny_1', eventId: 'khmer_new_year_1', dates: ['2026-04-14', '2026-04-18'] },
+          { id: '2026_draft_holiday', dates: ['2026-06-01'], names: { en: 'Draft Only', km: 'សេចក្តីព្រាង' }, status: 'draft' },
+          { id: '2026_cancelled_holiday', dates: ['2026-06-02'], names: { en: 'Cancelled', km: 'លុបចោល' }, status: 'cancelled' }
+        ]
+      }
+    ],
+    overrides: [
+      { eventId: 'constitution_day', year: 2012, dates: ['2026-01-15'], sourceId: 'override-src', reason: 'Cross-year shift test' },
+      { eventId: 'king_father_memorial_day', year: 2026, dates: [], sourceId: 'override-src', reason: 'Empty override cancellation test' }
+    ],
+    newYearArrivals: [
+      { year: 2026, status: 'disputed', role: 'traditional_arrival', grade: 'B', localTime: null, disputeReason: 'Conflicting printings' }
+    ]
+  });
+
+  const events2012 = evaluateCatalogYear(fixture, 2012);
+  assert.equal(events2012.some(e => e.id === 'constitution_day'), false, 'Cross-year override removes occurrence from anchor year 2012');
+
+  const events2026 = evaluateCatalogYear(fixture, 2026);
+  const shiftedConst = events2026.find(e => e.id === 'constitution_day' && e.date === '2026-01-15');
+  assert.ok(shiftedConst, '2012 -> 2026 override appears in 2026');
+  assert.equal(shiftedConst.basis, 'corrected');
+
+  assert.equal(events2026.some(e => e.id === 'king_father_memorial_day'), false, 'Empty override cancels rule occurrence');
+  assert.equal(events2026.some(e => e.id === '2026_draft_holiday' || e.id === '2026_cancelled_holiday'), false, 'Only status=active holidays emit');
+
+  const knyDay1 = events2026.find(e => e.id === 'khmer_new_year_1' && e.date === '2026-04-14');
+  const knyExtraDate = events2026.find(e => e.id === '2026_kny_1' && e.date === '2026-04-18');
+  assert.ok(knyDay1 && knyDay1.titleEn.includes('(Estimated time)'), 'Disputed arrival record falls back to Estimated time');
+  assert.equal(knyDay1.citationEn, 'Ref EN Only');
+  assert.equal(knyDay1.citationKm, 'Ref EN Only', 'notes never leak into citationKm when referenceKm is absent');
+  assert.ok(knyExtraDate && !knyExtraDate.titleEn.includes('time)'), 'Arrival time attaches only to calculated Day 1 date');
 });

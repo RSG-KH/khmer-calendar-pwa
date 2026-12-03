@@ -4,7 +4,7 @@ import { Icons } from './Icons';
 import { CalendarWords, L } from '../data/i18n';
 import { Storage, CustomEvent, enabledAstrologyFeatures } from '../data/Storage';
 import { CalendarEvent } from '../data/EventRepository';
-import { knowledgeById } from '../data/RecurringEvents';
+import { calendarCatalog, knowledgeForOccurrence, summaryForOccurrence } from '../data/RecurringEvents';
 import { KhmerDateDetails } from '../domain/KhmerDateDetails';
 import { calendarEngine } from '../domain/KhmerCalendar';
 import { Zodiac } from '../domain/Zodiac';
@@ -438,6 +438,12 @@ export class EventDetailsDialogModal {
       isEngineCalculated = true;
     }
 
+    const cancelledLeave = event.kind === 'OBSERVANCE' ? event.cancelledLeave : undefined;
+    const notice = event.kind === 'HOLIDAY' ? event.displayNote : cancelledLeave?.displayNote;
+    const citationSource = event.kind === 'HOLIDAY' ? event : cancelledLeave;
+    const citation = notice?.[isKhmer ? 'km' : 'en']
+      || (isKhmer ? citationSource?.citationKm : citationSource?.citationEn)
+      || (event.kind === 'HOLIDAY' ? event.citation : undefined);
     const timeInfo = isCustom && event.time ? getCustomEventTimeInfo(event, isKhmer, settings.todayTimeZone) : null;
 
     this.overlay.innerHTML = `
@@ -503,9 +509,10 @@ export class EventDetailsDialogModal {
           ` : ''}
           ${categoryDesc ? `<div style="font-size: calc(${isEngineCalculated ? '10px' : '13px'} * var(--font-scale)); line-height: 1.6; color: var(--on-surface-variant);">${categoryDesc}</div>` : ''}
 
-          ${(event.kind === 'HOLIDAY' && ((isKhmer ? event.citationKm : event.citationEn) || event.citation)) ? `
+          ${cancelledLeave && !notice ? `<div>${L.text('events.leave_cancelled', isKhmer)}</div>` : ''}
+          ${citation ? `
             <div class="event-citation" style="font-size: calc(13px * var(--font-scale)); line-height: 1.5; color: var(--on-surface-variant); margin-top: 2px;">
-              ${escapeHtml(((isKhmer ? event.citationKm : event.citationEn) || event.citation)!)}
+              ${escapeHtml(citation)}
             </div>
           ` : ''}
         </div>
@@ -603,25 +610,45 @@ export class EventDetailsDialogModal {
    3b. LEARN MORE DIALOG MODAL (matching LearnMoreDialog in CalendarApp.kt)
    ========================================================================== */
 
-/** Builds the semantic, category-aware search query: no raw dates (they steer AI mode toward dated posts), and
- *  Cambodia-specific English searches append "Cambodia" so generic titles (Independence Day, Constitution Day)
- *  do not collide with US or other countries' events. Returns null when the event has no searchable title. */
+/** Builds the semantic, category-aware search query from clean base catalog names: no raw dates,
+ *  anniversary ordinals, or arrival clocks (they steer AI mode toward dated posts), and Cambodia-specific
+ *  English searches append "Cambodia" so generic titles (Independence Day, Constitution Day) do not
+ *  collide with US or other countries' events. Returns null when the event has no searchable title. */
+const catalogEventsById = new Map(calendarCatalog.events.map(e => [e.id, e]));
+
+function stripAnniversaryPlaceholder(raw: string): string {
+  return raw
+    .replace(/\s*ខួបលើកទី\s*\{anniversary\}/g, '')
+    .replace(/\s*·\s*\{anniversary\}/g, '')
+    .replace(/\s*\{anniversary\}/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 export function buildOnlineSearchQuery(event: CalendarEvent, isKhmer: boolean): string | null {
-  const category = knowledgeById.get(event.id)?.category;
+  if (event.kind === 'HOLIDAY' && !event.eventId && event.displayNote?.question) {
+    const [year, month, day] = event.date.split('-').map(Number);
+    const date = CalendarWords.date(year, month, day, isKhmer);
+    return `${date} — ${event.displayNote.question[isKhmer ? 'km' : 'en']}`;
+  }
+  const category = knowledgeForOccurrence(event)?.category;
+  const catalogEvent = (event.kind === 'OBSERVANCE' || event.eventId)
+    ? catalogEventsById.get(event.eventId || event.id) : undefined;
   const normalize = (value: string) => value.replace(/\s+/g, ' ').trim();
+  const baseTitleKm = catalogEvent ? stripAnniversaryPlaceholder(catalogEvent.names.km) : normalize(event.titleKm);
+  const baseTitleEn = catalogEvent ? stripAnniversaryPlaceholder(catalogEvent.names.en) : normalize(event.titleEn);
+
   if (isKhmer) {
-    const title = normalize(event.titleKm);
-    if (!title) return null;
+    if (!baseTitleKm) return null;
     const suffix =
       category === 'unesco' ? 'បេតិកភណ្ឌយូណេស្កូ ប្រវត្តិ' :
       category === 'national_history' || category === 'milestone' ? 'ប្រវត្តិ សារៈសំខាន់' :
       category === 'royal' ? 'ព្រះរាជពិធី ប្រវត្តិ' :
       category === 'lunar_buddhist' || category === 'cultural' ? 'ប្រវត្តិ និងទំនៀមទម្លាប់' :
       'ប្រវត្តិ និងអត្ថន័យ';
-    return `${title} ${suffix}`;
+    return `${baseTitleKm} ${suffix}`;
   }
-  const title = normalize(event.titleEn);
-  if (!title) return null;
+  if (!baseTitleEn) return null;
   const cambodiaSpecific = ['national_history', 'royal', 'unesco', 'cultural', 'lunar_buddhist', 'milestone'].includes(category || '');
   const anchor = cambodiaSpecific ? 'Cambodia' : '';
   const suffix =
@@ -630,7 +657,7 @@ export function buildOnlineSearchQuery(event: CalendarEvent, isKhmer: boolean): 
     category === 'royal' ? 'royal ceremony history' :
     category === 'lunar_buddhist' || category === 'cultural' ? 'tradition and history' :
     'history and significance';
-  return [title, anchor, suffix].filter(Boolean).join(' ');
+  return [baseTitleEn, anchor, suffix].filter(Boolean).join(' ');
 }
 
 /** Opens the search in a new browser tab straight to Google AI mode; the app itself never opens a network connection. */
@@ -650,12 +677,9 @@ export class LearnMoreModal {
   }
 
   open(event: CalendarEvent, isKhmer: boolean) {
-    const entry = knowledgeById.get(event.id);
     const title = isKhmer ? event.titleKm : event.titleEn;
-    // Both language summaries stack, app language first.
-    const summaries = entry
-      ? (isKhmer ? [entry.summaryKm, entry.summaryEn] : [entry.summaryEn, entry.summaryKm])
-      : null;
+    const summaries = summaryForOccurrence(event);
+    const languages = isKhmer ? ['km', 'en'] as const : ['en', 'km'] as const;
 
     this.overlay.innerHTML = `
       <div class="modal-dialog-surface learn-more-dialog" style="position: relative; max-width: 480px; width: 92%;">
@@ -670,10 +694,9 @@ export class LearnMoreModal {
 
         <div class="learn-more-body" style="position: relative; z-index: 1; display: flex; flex-direction: column; gap: 12px;">
           <div style="font-size: calc(15px * var(--font-scale)); font-weight: 500; color: var(--text-primary);">${escapeHtml(title)}</div>
-          ${summaries ? `
-            <div style="font-size: calc(14px * var(--font-scale)); line-height: 1.65; color: var(--text-primary);">${escapeHtml(summaries[0])}</div>
-            <div style="font-size: calc(14px * var(--font-scale)); line-height: 1.65; color: var(--on-surface-variant);">${escapeHtml(summaries[1])}</div>
-          ` : ''}
+          ${summaries ? languages.map((lang, i) => `
+            <div lang="${lang}" style="font-size: calc(14px * var(--font-scale)); line-height: 1.65; color: var(${i === 0 ? '--text-primary' : '--on-surface-variant'});">${escapeHtml(summaries[lang])}</div>
+          `).join('') : ''}
         </div>
 
         <div class="learn-more-actions" style="display: flex; justify-content: space-between; align-items: center; margin-top: 18px; position: relative; z-index: 1;">

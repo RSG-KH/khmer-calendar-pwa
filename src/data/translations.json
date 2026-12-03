@@ -831,6 +831,10 @@
     "km": "គណនាដោយ Khmer Calendar Engine កំណែ {version} ។",
     "en": "Calculations by Khmer Calendar Engine v{version}."
   },
+  "events.leave_cancelled": {
+    "km": "ការឈប់សម្រាកការងារសម្រាប់ពិធីនេះត្រូវបានលុបចោល។",
+    "en": "The day off for this observance was cancelled."
+  },
   "astrology.engine_calculations": {
     "km": "គណនាដោយ Khmer Calendar Engine កំណែ {version} ។",
     "en": "Calculations by Khmer Calendar Engine v{version}."

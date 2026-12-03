@@ -20,34 +20,43 @@ Engine and Android updates do not replace the [maintainer-certified PWA calendar
 
 The clickable tables open `AstrologyDetails.ts` popups using the parent's existing calculated columns and rendered table, so opening a popup performs no additional horoscope or pillar calculation. Big 3 sign, element and planet details come from the PWA's `Zodiac.ts` catalog. The popup watermarks use the calculated Sun sign or solar Year animal; an unavailable value produces no watermark. `AskAi.ts` opens a user-initiated Google AI-mode search; the astrology query includes the date and time with available signs/pillars and clash animals, with a static `(unspecified location)` note for Big 3 without exposing place names or coordinates.
 
-Built-in events come from the Schema v3 catalog `src/data/khmer-calendar-data-0.5.2.json` (file name carries its `dataVersion`). The repository evaluates that catalog live through the engine — there is no generated date cache to keep fresh. Calendar cells and date details call the engine for lunar dates throughout **1800–2200**. Personal repeats use the app's `EventRepeat.ts` and their saved end date, independently of the catalog. The first day of Khmer New Year (Moha Sangkran) formats its arrival time directly in the event title and header using evidenced times from `newYearArrivals` or the engine's `arrivalEstimate`.
+Built-in events come from the Schema v4 catalog `src/data/khmer-calendar-data-0.6.1.json`. The repository evaluates its rules on-device. Calendar cells and date details call the engine for lunar dates throughout **1800–2200**. Personal repeats use the app's `EventRepeat.ts` and their saved end date. On the Moha Sangkran arrival date, the title and header show the traditional arrival time from `newYearArrivals` or the engine's labeled estimate. The catalog contains 19 evidenced arrival times.
 
-`RecurringEvents.ts` compiles each catalog `rule` (engine-native `RuleInput`, including `monthPolicy: ordinary_or_second_asadh` and `cn-reference-utc8`) through `createRule` once, then evaluates per year. Engine recurrence evaluation uses an **anchor year**, which is not necessarily the year of every returned occurrence. The adapter throws if a rule produces dates outside its anchor year, and the repository skips occurrences from other anchor years; current catalog rules all stay inside the anchor year. A future cross-year rule needs an explicit repository design change.
+`RecurringEvents.ts` supplies the event ID and rule defaults when it reads the catalog. `CatalogEvaluator` in `EventRepository.ts` compiles the rules once. For each Gregorian year, it checks the surrounding two years on either side and any other anchor year whose override moves an occurrence into the requested year.
 
 ## Event precedence and provenance
 
-`EventRepository.getYearEvents` builds a year in four passes; personal events form a fifth pass when the displayed range is assembled:
+`EventRepository.getYearEvents` combines recorded dates, recurrences, holiday designations and Buddhist holy days. Personal events are added when the displayed range is assembled.
 
-| Pass | Data | Coverage | Behavior |
-| --- | --- | --- | --- |
-| 1 | Recorded catalog dates (`dates[]`) | Historical milestones | 27 static date-backed events (historical milestones); basis `recorded`. |
-| 2 | Engine-evaluated recurrences (114 rules) | 1800–2200, per-rule `fromYear`/`throughYear` | basis `calculated`; historical events are not back-projected before `originalDate`. Catalog `overrides[]` (e.g. King Sihamoni's 3-day birthday 2005–2019, Qingming 2009/2029, Zongzi 2013) are passed to the engine as `EventDateOverride`; overridden occurrences get basis `corrected` and the override's source citation. |
-| 3 | Official holiday calendars (`holidayCalendars`) | 2016–2027 | Matched by holiday `id`/`eventId`; a match upgrades the event to kind `HOLIDAY`, basis `official`, applying day-specific names and Sub-Decree citations. Unmatched holiday dates are added directly; `cancelled` entries are skipped. |
-| 4 | Buddhist holy days | 1800–2200 | Scanned day-by-day from lunar data; IDs `sil:YYYY-MM-DD`; basis `khmer_lunar`. |
-| 5 | Personal events | User-selected dates | Merged afterward; preserve existing IDs, storage keys and instants; basis `custom`. |
+| Data | Coverage | Behavior |
+| --- | --- | --- |
+| Recorded catalog dates (`dates[]`) | 1886–2026 | 27 historical milestones with basis `recorded`. |
+| Engine-evaluated recurrences (115 rules) | 1800–2200, within each rule's year range | Historical recurrences start on or after `originalDate`. When dates for one event overlap, a source-backed correction takes precedence over a recorded date, and a recorded date takes precedence over a calculation. |
+| Official holiday calendars (`holidayCalendars`) | 2016–2027 | An active designation updates the matching occurrence or adds a holiday on its own date. The catalog contains 286 active designations on 281 distinct dates. Four cancelled designations preserve the April 2020 leave history. The four cultural observances still appear in April, and five compensatory holidays appear on August 17–21. |
+| Buddhist holy days | 1800–2200 | Lunar dates determine the holy days. Each has an ID of the form `sil:YYYY-MM-DD` and basis `khmer_lunar`. |
+| Personal events | User-selected dates | Each keeps its saved ID, instant and `custom` basis. |
 
-Anniversary counts resolve from catalog `{anniversary}` placeholders (English ordinals, Khmer numerals) and events keep their `anniversaryBase` origin year for event details and Ask AI search anchoring. The bundled bilingual knowledge companion `src/data/event-knowledge.json` (one entry per catalog event) powers the Learn more dialog, whose Ask AI action shares the astrology popups' search/external-browser button styling.
+Anniversary counts resolve from catalog `{anniversary}` placeholders (English ordinals, Khmer numerals). Events keep their `anniversaryBase` origin year for event details. Learn more reads one cultural summary per event from the bundled format v2 knowledge companion. Linked holidays look up the cultural event by `eventId`. The optional `holidayEntries` array supplies a shared bilingual Learn More article for the five August 2020 compensatory holidays.
 
-Repository events carry `basis: recorded | calculated | corrected | official | khmer_lunar | custom`. Details distinguish calculated observances with the calculated-observance label; official holidays link their government source. The catalog's `sources[]` (government, calendar, historical) drive those citations, and the Sources dialog credits the official government websites (library.ncdd.gov.kh, ocm.gov.kh, nbc.gov.kh) and the shared Khmer Calendar Engine.
+During year evaluation, the PWA resolves a holiday row's `noteId` against the catalog's `holidayNotes` dictionary. A public note contains `km`, `en` and an optional bilingual `question`. String notes are editorial. Four April 2020 cancellations and five independent August holidays reference the same public note, `khmer_new_year_leave_2020`. Each cancellation matches the observance by its actual date and `eventId`. April 14 and 15 both correspond to `khmer_new_year_2`. Each August holiday uses its own row ID and date.
 
-The catalog is app-owned data distilled from the reviewed reference-event database, exported via Calendar Data Catalog v0.5.2 and evaluated dynamically by Khmer Calendar Engine. Engine adoption does not certify official holiday coverage beyond the catalog's holiday calendars; calculations do not confirm official leave outside them.
+All nine event-detail popups show the note's Khmer or English paragraph once in the source row. It explains the postponement under Sub-Decree No. 50 and the compensation under Sub-Decree No. 101. The April occurrences retain their observance labels, cultural summaries and usual Ask AI queries. April 13 also retains its 8:48 PM official arrival time. For each August holiday, Ask AI uses the full date shown in event details followed by the note's `question.km` or `question.en`. An independent holiday without an authored question uses its localized title for the search.
+
+A holiday inherits its annual calendar's sources unless it supplies its own. The four April cancellations retain references to the original 2020 holiday calendar (No. 112) and the compensation decree (No. 101). The five August holidays cite No. 101. Without a public note, active holidays show their localized government citation, and matched cancellations show a cancellation message with the available citation. The 2018 National Day of Remembrance cites No. 19 and 2024 Peace Day cites No. 01. The catalog includes 72 sources, including 29 government records.
+
+PWA **0.16.0.0** bundles the catalog and knowledge companion from Khmer Calendar Manager **0.6.1**, workspace revision **40** (`497c7de`), for offline use. Across 1800–2200, all 30,605 catalog occurrences matched Manager's preview on date, event identity, Khmer and English titles, holiday status, date basis and source IDs. These comprise 30,319 observances and 286 holidays. The shared note matched on exactly nine dates. The PWA also generated 19,839 Buddhist holy days from the engine, for a total of 50,444 displayed occurrences.
+
+| Bundled file | Records | UTF-8 bytes | SHA-256 |
+| --- | ---: | ---: | --- |
+| `src/data/khmer-calendar-data-0.6.1.json` | 142 events, 2 shared holiday notes | 135,353 | `60fb4e956dc5d574daae4271205b355de523607e12a27b22224c726efee550ee` |
+| `src/data/event-knowledge.json` | 142 event entries + 1 holiday article | 117,044 | `afbc4963bd80c112217e46006c89d41fa260114e495aab376345712ffe60aa2e` |
 
 ## Updating the event catalog
 
 There is no generator script. To adopt a new dataset release:
 
 1. Replace `src/data/khmer-calendar-data-<version>.json` with the new release (keep the versioned file name) and update the import in `RecurringEvents.ts`.
-2. Replace `src/data/event-knowledge.json` in the same change: the knowledge companion must carry exactly one bilingual entry per catalog event, and a unit test enforces that one-to-one coverage.
+2. Copy Manager's `data/knowledge.json` to `src/data/event-knowledge.json` alongside the catalog. Verify both files against the Manager release checksums and confirm that the companion covers every catalog event.
 3. Extend the pinned expectations in `tests/engine-integration.test.mjs` (recorded dates, rule evaluation, overrides, official holiday matching) and the Sources-dialog assertions in `tests/sources.test.mjs`.
 4. Run `npm test` for root and GitHub Pages paths. Review calendar corrections against explicit date anchors before changing any expectation.
 

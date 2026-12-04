@@ -20,6 +20,10 @@ The calendar header, summary and selected-day events stay aligned with the month
 
 `src/ui/CalendarWidth.ts` measures one hidden, inert five-row reference using the same PWA CSS row heights, typography and standard legend. Its measurement width comes from the available viewport space, not the capped card. Resolve the cap synchronously before paint; never clear the visible cap and schedule another frame to measure it. Observe the containing viewport and font completion, not the card being resized. Remove the reference, observer and font listener when rebuilding or leaving Calendar. Month/event contents must not feed back into the width. Font size, language, loaded fonts and responsive breakpoints may legitimately change the reference dimensions.
 
+## Pinned tab headers
+
+Calendar keeps its year, month navigation and Today controls visible while the grid and events scroll. In the two-column landscape layout, the month header stays in the left pane and the monthly events scroll independently on the right. Events keeps its title, year navigation and add-event button visible while search, filters and results scroll together. Both headers sit below the top safe area and use the page background.
+
 ## Events and Settings page widths
 
 **Maintainer requested — 11 October 2026.** Events and Settings share a **720px maximum content width**, centered in the available screen area. On smaller screens, both use the available width inside the screen's existing padding and safe-area insets. Settings has no additional horizontal container padding, so its cards align with the Events list cards. This replaces the former 640px Settings cap and 2px side inset. Preserve Settings row padding, section spacing, typography, controls and navigation feedback.

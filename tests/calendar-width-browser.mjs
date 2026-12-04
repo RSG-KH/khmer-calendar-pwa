@@ -15,7 +15,7 @@ assert.ok(browserPath, 'Set BROWSER_PATH to a Chromium browser');
 const origin = process.argv[2] || 'http://localhost:5173/';
 const profile = await mkdtemp(path.join(tmpdir(), 'calendar-width-'));
 const browser = spawn(browserPath, ['--headless=new', '--remote-debugging-port=0',
-  `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', 'about:blank'],
+  `--user-data-dir=${profile}`, '--disable-extensions', '--no-first-run', '--no-default-browser-check', 'about:blank'],
 { windowsHide: true, stdio: 'ignore' });
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 let socket;
@@ -80,16 +80,31 @@ try {
   ];
   let checks = 0;
   for (const viewport of profiles) for (const font of [0.8, 1, 1.5]) for (const language of ['en', 'km']) {
+    const stickyHeaders = font === 1.5 &&
+      ['small phone portrait', 'phone landscape', 'tablet portrait', 'short desktop', 'short narrow window'].includes(viewport.name);
+    const customEvents = [{ id: 'width-check', title: 'Personal event', date: '2026-04-08', time: '12:00' }];
+    if (stickyHeaders) {
+      // Ensure the single-column calendar can scroll the entire month card out of view.
+      for (let day = 10; day <= 25; day++) {
+        customEvents.push({ id: `scroll-${day}`, title: 'Scroll fixture', date: `2026-05-${day}`, time: '12:00' });
+      }
+    }
     await call('Emulation.setDeviceMetricsOverride', { width: viewport.width, height: viewport.height, deviceScaleFactor: 1, mobile: false });
     await evaluate(`localStorage.setItem('khmer_calendar_settings', ${JSON.stringify(JSON.stringify({
       language, fontScale: font, theme: language === 'km' ? 'dark' : 'light', mondayFirst: false,
       showLongerWeekdayNames: true, useEmojiForWesternZodiac: language === 'km', useEmojiForGanzhiAnimals: language === 'km'
-    }))}); localStorage.setItem('khmer_calendar_custom_events', ${JSON.stringify(JSON.stringify([
-      { id: 'width-check', title: 'Personal event', date: '2026-04-08', time: '12:00' }
-    ]))});`);
+    }))}); localStorage.setItem('khmer_calendar_custom_events', ${JSON.stringify(JSON.stringify(customEvents))});`);
     await load('Page.reload');
-    const result = await evaluate(`(${inspect.toString()})(${JSON.stringify({ ...viewport, font })})`);
+    const liveResize = stickyHeaders && language === 'km' && viewport.name === 'small phone portrait';
+    const result = await evaluate(`(${inspect.toString()})(${JSON.stringify({ ...viewport, font, stickyHeaders, liveResize })})`);
     assert.equal(result.errors.length, 0, `${viewport.name} ${language} ${font}: ${result.errors.join('; ')}`);
+    if (liveResize) {
+      for (const [width, height, split] of [[844, 390, true], [320, 640, false]]) {
+        await call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+        assert.equal(await evaluate(`(${inspectResizedCalendar.toString()})(${split})`), true,
+          `Existing Calendar must retain its month and pin its header in the new ${width}×${height} scrollport`);
+      }
+    }
     checks++;
     console.log(`PASS ${viewport.name} ${language} ${font * 100}%: card ${result.cardWidth}px, events ${result.eventsWidth}px`);
     if (process.env.CALENDAR_SCREENSHOT && viewport.name === 'tablet portrait' && font === 1 && language === 'km') {
@@ -97,8 +112,12 @@ try {
       await writeFile(process.env.CALENDAR_SCREENSHOT, Buffer.from(shot.data, 'base64'));
     }
   }
-  console.log(`Passed ${checks} browser profiles: stable month widths, first-frame sizing, certified rows, 2x cap, side gaps and cleanup.`);
+  console.log(`Passed ${checks} browser profiles: stable month widths, first-frame sizing, certified rows, 2x cap, side gaps, sticky headings and cleanup.`);
 } finally {
+  // On Windows the launcher can hand off to a separate Edge process that owns the profile.
+  if (socket?.readyState === WebSocket.OPEN) {
+    socket.send(JSON.stringify({ id: 0, method: 'Browser.close' }));
+  }
   socket?.close();
   browser.kill();
   await delay(500);
@@ -126,12 +145,15 @@ async function inspect(profile) {
   }
   await document.fonts.ready;
   await nextFrame(); await nextFrame();
-  document.querySelector('.btn-jump-month').click();
-  const picker = document.querySelector('.month-picker-dialog');
-  const year = picker.querySelector('.year-display');
-  year.value = '2026'; year.dispatchEvent(new Event('input', { bubbles: true }));
-  picker.querySelectorAll('.month-picker-cell')[1].click();
-  picker.querySelector('.btn-confirm-year').click();
+  const chooseMonth = index => {
+    document.querySelector('.btn-jump-month').click();
+    const picker = document.querySelector('.month-picker-dialog');
+    const year = picker.querySelector('.year-display');
+    year.value = '2026'; year.dispatchEvent(new Event('input', { bubbles: true }));
+    picker.querySelectorAll('.month-picker-cell')[index].click();
+    picker.querySelector('.btn-confirm-year').click();
+  };
+  chooseMonth(1);
   await nextFrame(); await nextFrame();
   const sample = () => {
     const layout = document.querySelector('.calendar-two-columns');
@@ -190,12 +212,94 @@ async function inspect(profile) {
     check(window.layoutObservers.size === observers, 'Resize observers accumulate across months');
   }
   check(heights[0] < heights[1] && heights[1] < heights[3], 'Only height should follow four/five/six rows');
+  const find = selector => document.querySelector(selector);
+  const top = node => node.getBoundingClientRect().top;
+  const checkPinned = (header, button, initialTop) => {
+    const safeTop = top(find('#screen-container'));
+    check(near(safeTop, 24), 'Scrollport must clear the simulated 24px top safe area once');
+    check(near(top(header), safeTop) && top(header) <= initialTop + 1, 'Heading must stay at the safe top edge');
+    const rect = button.getBoundingClientRect();
+    check(button.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)),
+      'Scrolled content must leave header controls reachable');
+  };
+  if (profile.stickyHeaders) {
+    root.style.setProperty('--sat', '24px');
+    for (let month = 2; month < 5; month++) find('.btn-next-month').click();
+    const screen = find('#screen-container'), left = find('.calendar-col-left'), right = find('.calendar-col-right');
+    const header = find('.calendar-header'), initialTop = top(header);
+    if (getComputedStyle(find('.calendar-two-columns')).display === 'grid') {
+      right.scrollTop = right.scrollHeight;
+      const rightOffset = right.scrollTop;
+      check(rightOffset > 0 && left.scrollTop === 0 && near(top(header), initialTop), 'Scrolling monthly events must leave the calendar pane still');
+      left.scrollTop = left.scrollHeight;
+      check(left.scrollTop > 0 && right.scrollTop === rightOffset && screen.scrollTop === 0, 'Landscape panes must scroll independently');
+    } else {
+      screen.scrollTop = screen.scrollHeight;
+      check(find('.calendar-month-card').getBoundingClientRect().bottom < top(screen), 'Single-column fixture must reach the monthly list beyond the card');
+    }
+    await nextFrame();
+    checkPinned(header, find('.btn-go-today'), initialTop);
+    find('.btn-go-today').click();
+    check(find('.btn-go-today').classList.contains('is-today-selected') && find('#screen-container').scrollTop === 0 &&
+      find('.calendar-col-left').scrollTop === 0 && find('.calendar-col-right').scrollTop === 0, 'Today must return Calendar and its panes to the top');
+  }
   document.querySelector('[data-page="1"]').click();
   check(!document.querySelector('.calendar-width-reference'), 'Leaving Calendar must remove the sizing reference');
   check(window.layoutObservers.size < observers, 'Leaving Calendar must disconnect sizing observers');
+  if (profile.stickyHeaders) {
+    const screen = find('#screen-container'), header = find('.events-header'), input = find('#events-search-input');
+    const initialTop = top(header);
+    input.focus({ preventScroll: true });
+    input.value = find('.events-results [data-event-date]').dataset.eventDate.slice(0, 4) + '-0';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    const rows = [...screen.querySelectorAll('.events-results [data-event-date]')];
+    check(document.activeElement === input && rows.length > 0 && rows.every(row => row.dataset.eventDate.startsWith(input.value)),
+      'Filtering Events must retain the focused input and matching results');
+    screen.scrollTop = top(input) - top(screen) - header.offsetHeight + input.offsetHeight / 2;
+    await nextFrame();
+    const field = input.getBoundingClientRect(), headerEdge = header.getBoundingClientRect().bottom;
+    check(field.top < headerEdge && headerEdge < field.bottom, 'Search must be partly under the header');
+    const ring = getComputedStyle(input);
+    check(ring.outlineStyle === 'solid' && parseFloat(ring.outlineWidth) > 0 &&
+      parseFloat(ring.outlineOffset) + parseFloat(ring.outlineWidth) <= 0 && ring.boxShadow === 'none',
+      'The visible search focus ring must stay inside the field as it passes under the header');
+    screen.scrollTop = screen.scrollHeight;
+    await nextFrame();
+    check(input.getBoundingClientRect().bottom < top(screen), 'The search field must scroll away with the results');
+    const yearButton = find('.btn-events-year'), previousYear = yearButton.textContent;
+    checkPinned(header, find('.btn-prev-events-year'), initialTop);
+    input.scrollIntoView({ block: 'start' });
+    await nextFrame();
+    check(top(input) >= header.getBoundingClientRect().bottom - 1 && document.activeElement === input,
+      `Returning to search: field ${top(input)}, header bottom ${header.getBoundingClientRect().bottom}, scroll padding ${getComputedStyle(screen).scrollPaddingTop}, focus ${document.activeElement?.id}`);
+    screen.scrollTop = screen.scrollHeight;
+    find('.btn-prev-events-year').click();
+    check(find('.btn-events-year').textContent !== previousYear, 'The pinned Events year control must still change the year');
+    root.style.removeProperty('--sat');
+  }
   document.querySelector('[data-page="0"]').click();
   await nextFrame(); await nextFrame();
   check(window.layoutObservers.size === observers, 'Returning to Calendar must restore one set of observers');
+  if (profile.liveResize) {
+    chooseMonth(4);
+    const header = find('.calendar-header');
+    header.dataset.monthBeforeResize = header.querySelector('.month-name-btn').getAttribute('aria-label');
+  }
   errors.push(...window.layoutErrors);
   return { errors: [...new Set(errors)], cardWidth: baseline.cardWidth, eventsWidth: baseline.eventsWidth };
+}
+
+async function inspectResizedCalendar(split) {
+  await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  const header = document.querySelector('[data-month-before-resize]');
+  if (!header || header.querySelector('.month-name-btn').getAttribute('aria-label') !== header.dataset.monthBeforeResize) return false;
+  const layout = header.closest('.calendar-two-columns');
+  if ((getComputedStyle(layout).display === 'grid') !== split) return false;
+  const screen = layout.parentElement, left = layout.querySelector('.calendar-col-left');
+  screen.scrollTop = left.scrollTop = 0;
+  const scroller = split ? left : screen;
+  const initialTop = header.getBoundingClientRect().top;
+  scroller.scrollTop = scroller.scrollHeight;
+  const pinnedTop = header.getBoundingClientRect().top;
+  return scroller.scrollTop > 0 && pinnedTop >= scroller.getBoundingClientRect().top - 1 && pinnedTop <= initialTop + 1;
 }

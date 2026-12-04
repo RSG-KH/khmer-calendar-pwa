@@ -55,6 +55,7 @@ class KhmerCalendarApp {
   private cleanupLunarLabels?: () => void;
   private cleanupCalendarWidth?: () => void;
   private cleanupEventMonthHeadings?: () => void;
+  private tabHeaderObserver?: ResizeObserver;
   private todayRefresh?: ReturnType<typeof startTodayRefresh>;
   private updateScrollTop = consumeUpdateReceipt();
   private updater = new AppUpdater(
@@ -186,6 +187,8 @@ class KhmerCalendarApp {
   }
 
   private render() {
+    this.tabHeaderObserver?.disconnect();
+    this.tabHeaderObserver = undefined;
     this.cleanupLunarLabels?.();
     this.cleanupLunarLabels = undefined;
     this.cleanupEventMonthHeadings?.();
@@ -262,6 +265,14 @@ class KhmerCalendarApp {
       this.renderEventsScreen(screenContainer, k);
     } else {
       this.renderSettingsScreen(screenContainer);
+    }
+    const header = screenContainer.querySelector<HTMLElement>('.calendar-header, .events-header');
+    if (header) {
+      // Keep keyboard focus and scrollIntoView targets below the header as fonts and widths change.
+      this.tabHeaderObserver = new ResizeObserver(() => {
+        screenContainer.style.setProperty('--tab-header-height', `${header.offsetHeight}px`);
+      });
+      this.tabHeaderObserver.observe(header, { box: 'border-box' });
     }
   }
 

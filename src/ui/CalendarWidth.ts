@@ -33,7 +33,9 @@ export function fitCalendarWidth(layout: HTMLElement, card: HTMLElement): () => 
     const columns = getComputedStyle(layout);
     const landscape = columns.display === 'grid';
     const gap = parseFloat(columns.columnGap) || 0;
-    const gutters = Math.max(0, card.parentElement!.getBoundingClientRect().width - card.getBoundingClientRect().width);
+    const gutters = landscape
+      ? Math.max(0, card.parentElement!.getBoundingClientRect().width - card.getBoundingClientRect().width)
+      : 0;
     const width = Math.max(0, (landscape ? (available - gap) / 2 : Math.min(640, available)) - gutters);
     reference.style.width = `${width}px`;
     const height = reference.getBoundingClientRect().height;

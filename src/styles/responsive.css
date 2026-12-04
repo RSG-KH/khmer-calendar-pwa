@@ -8,6 +8,8 @@
 .calendar-two-columns { width: 100%; max-width: min(640px, var(--calendar-max-width, 640px)); }
 .calendar-width-reference { position: fixed; top: 0; left: 0; visibility: hidden; pointer-events: none; contain: layout style; }
 .calendar-col-left, .calendar-col-right { min-width: 0; }
+/* In one column the month header must stay pinned through the monthly event list as well. */
+.calendar-col-left { display: contents; }
 .date-summary-card, .selected-day-events { display: none; }
 .calendar-col-right { margin-top: 16px; }
 @media (orientation: portrait) {
@@ -33,6 +35,7 @@
     max-width: calc(3 * var(--calendar-max-width, 710px) - var(--calendar-column-gutters, 0px) + var(--calendar-column-gap));
   }
   .calendar-col-left, .calendar-col-right { height: 100%; overflow-y: auto; overscroll-behavior: contain; padding-top: var(--calendar-top-padding); padding-bottom: 20px; scrollbar-width: thin; }
+  .calendar-col-left { display: block; padding-top: 0; }
   .calendar-col-right { margin-top: 0; padding-top: calc(var(--calendar-top-padding) + 14px); padding-bottom: var(--sab); }
   .month-picker-dialog { max-width: 600px !important; }
 }

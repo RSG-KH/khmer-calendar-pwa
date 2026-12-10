@@ -179,6 +179,7 @@ class KhmerCalendarApp {
     root.setAttribute('data-theme', theme);
     root.style.colorScheme = theme;
     root.toggleAttribute('data-background-accent', this.settings.backgroundAccent);
+    root.toggleAttribute('data-header-background', this.settings.headerBackground);
     root.toggleAttribute('data-colored-weekdays', this.settings.highlightWeekdayNames);
     const background = appearanceBackground(this.settings, theme === 'dark',
       getComputedStyle(root).getPropertyValue('--accent-' + this.settings.accent + '-light'));
@@ -268,9 +269,11 @@ class KhmerCalendarApp {
     }
     const header = screenContainer.querySelector<HTMLElement>('.calendar-header, .events-header');
     if (header) {
-      // Keep keyboard focus and scrollIntoView targets below the header as fonts and widths change.
+      // Keep keyboard focus and scrollIntoView targets below the header as fonts and widths change;
+      // the header artwork also sizes its banner from these.
       this.tabHeaderObserver = new ResizeObserver(() => {
         screenContainer.style.setProperty('--tab-header-height', `${header.offsetHeight}px`);
+        screenContainer.style.setProperty('--tab-header-width', `${header.offsetWidth}px`);
       });
       this.tabHeaderObserver.observe(header, { box: 'border-box' });
     }

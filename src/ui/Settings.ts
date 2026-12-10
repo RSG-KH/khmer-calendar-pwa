@@ -21,7 +21,7 @@ export function renderSettings(container: HTMLElement, settings: AppSettings, on
   if (!fontScales.includes(settings.fontScale)) fontScales.push(settings.fontScale);
   const installUrl = 'https://rsg-kh.github.io/khmer-calendar-pwa/';
   const installLink = `<a class="about-install-link" href="${installUrl}" target="_blank" rel="noopener noreferrer">${text('app.name')}</a>`;
-  const toggle = (key: 'mondayFirst' | 'showCopyButtons' | 'highlightSunday' | 'showLunar' | 'holyDayMarkers' | 'showHolyDaysInEvents' | 'backgroundAccent' | 'showLongerWeekdayNames' | 'highlightWeekdayNames' | 'enableAstrologyAndZodiac' | 'showWesternZodiac' | 'useEmojiForWesternZodiac' | 'showGanzhi' | 'useEmojiForGanzhiAnimals' | 'showObservances', title: string, subtitle: string) => `
+  const toggle = (key: 'mondayFirst' | 'showCopyButtons' | 'highlightSunday' | 'showLunar' | 'holyDayMarkers' | 'showHolyDaysInEvents' | 'backgroundAccent' | 'headerBackground' | 'showLongerWeekdayNames' | 'highlightWeekdayNames' | 'enableAstrologyAndZodiac' | 'showWesternZodiac' | 'useEmojiForWesternZodiac' | 'showGanzhi' | 'useEmojiForGanzhiAnimals' | 'showObservances', title: string, subtitle: string) => `
     <label class="settings-row" for="setting-${key}">
       <span class="settings-text-col"><span class="settings-title">${text(title)}</span><span class="settings-subtitle">${text(subtitle)}</span></span>
       <input class="settings-switch" type="checkbox" role="switch" id="setting-${key}" data-setting="${key}" ${settings[key] ? 'checked' : ''} />
@@ -55,6 +55,7 @@ export function renderSettings(container: HTMLElement, settings: AppSettings, on
           </div>
         </div>
         ${toggle('backgroundAccent', 'ui.background_accent', 'ui.background_accent_subtitle')}
+        ${toggle('headerBackground', 'ui.header_background', 'ui.header_background_subtitle')}
       </section>
       <h2 class="section-label">${k ? 'តំបន់ម៉ោង' : 'Time zone'}</h2>
       <section class="settings-card">

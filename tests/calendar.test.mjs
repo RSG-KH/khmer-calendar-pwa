@@ -184,6 +184,7 @@ test('legacy events and preferences remain readable', () => {
   assert.equal(Storage.getSettings().language, 'en');
   assert.equal(Storage.getSettings().mondayFirst, false);
   assert.equal(Storage.getSettings().backgroundAccent, true);
+  assert.equal(Storage.getSettings().headerBackground, true, 'header artwork defaults on, matching Android');
   assert.equal(Storage.getSettings().showLongerWeekdayNames, true);
   values.set('khmer_calendar_settings', JSON.stringify({ showLongerWeekdayNames: false }));
   assert.equal(Storage.getSettings().showLongerWeekdayNames, false, 'preserve a saved short-heading choice');
@@ -282,10 +283,11 @@ test('v0.9.0 learn-more, online-search and date-label translations match Android
 test('new appearance preferences round-trip while preserving existing explicit theme choices', () => {
   values.clear();
   for (const theme of ['system', 'light', 'dark']) {
-    Storage.saveSettings({ ...DEFAULT_SETTINGS, theme, backgroundAccent: false, showLongerWeekdayNames: true, highlightWeekdayNames: false });
+    Storage.saveSettings({ ...DEFAULT_SETTINGS, theme, backgroundAccent: false, headerBackground: false, showLongerWeekdayNames: true, highlightWeekdayNames: false });
     const settings = Storage.getSettings();
     assert.equal(settings.theme, theme);
     assert.equal(settings.backgroundAccent, false);
+    assert.equal(settings.headerBackground, false);
     assert.equal(settings.showLongerWeekdayNames, true);
     assert.equal(settings.highlightWeekdayNames, false);
     for (const dark of [false, true]) assert.equal(effectiveTheme(theme, dark), theme === 'system' ? (dark ? 'dark' : 'light') : theme);
@@ -293,6 +295,10 @@ test('new appearance preferences round-trip while preserving existing explicit t
   assert.equal(appearanceBackground({ accent: 'rose', backgroundAccent: false }, true, '#A84465'), '#000000');
   assert.equal(appearanceBackground({ accent: 'rose', backgroundAccent: true }, true, '#A84465'), '#110D14');
   assert.equal(appearanceBackground({ accent: 'blue', backgroundAccent: true }, false, '#4564B5'), '#e1e4f0');
+  assert.equal(L.text('ui.header_background', false), 'Header background');
+  assert.equal(L.text('ui.header_background', true), 'ផ្ទៃខាងក្រោយផ្នែកក្បាល');
+  assert.equal(L.text('ui.header_background_subtitle', false), 'Display calendar header artwork');
+  assert.equal(L.text('ui.header_background_subtitle', true), 'បង្ហាញរូបភាពលើក្បាលប្រតិទិន');
   values.clear();
 });
 

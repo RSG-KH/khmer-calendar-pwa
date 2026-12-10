@@ -847,6 +847,14 @@
     "km": "សម្រាប់ទំព័រ និងរបាររុករក",
     "en": "Tint pages and navigation"
   },
+  "ui.header_background": {
+    "km": "ផ្ទៃខាងក្រោយផ្នែកក្បាល",
+    "en": "Header background"
+  },
+  "ui.header_background_subtitle": {
+    "km": "បង្ហាញរូបភាពលើក្បាលប្រតិទិន",
+    "en": "Display calendar header artwork"
+  },
   "ui.highlight_weekday_names": {
     "km": "រំលេចឈ្មោះថ្ងៃ",
     "en": "Highlight weekday names"

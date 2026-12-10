@@ -82,6 +82,52 @@ svg { flex-shrink: 0; }
   .header-month-full { display: none; }
   .header-month-short { display: inline; }
 }
+/* Like Android portrait, the header spans the month card plus the screen's side inset (both
+   screen edges on phones); landscape keeps it aligned with the card. */
+@media (orientation: portrait) {
+  .calendar-two-columns { --calendar-header-overhang: 10px; }
+  .calendar-header { width: auto; margin-inline: calc(-1 * var(--calendar-header-overhang)); }
+}
+@media (orientation: portrait) and (max-width: 374px) {
+  .calendar-two-columns { --calendar-header-overhang: 6px; }
+  .calendar-two-columns .calendar-header { padding-inline: 4px; }
+}
+/* Android CalendarHeaderBackground: one width/4 banner (84-118px), raised 12px in portrait,
+   cropped at Android's 0.22 bias, tinted and faded. The pinned header clips its copy; a copy
+   behind the month card continues it below the header until the calendar scrolls. The PWA
+   header is taller and grows with text size, so the banner grows when needed to keep its
+   bottom fade (from 66%) below the header, as Android's taller banner does. */
+:root[data-header-background] {
+  --header-art-shift: 0px;
+  --header-art-sides: linear-gradient(to right, transparent, #000 6%, #000 94%, transparent);
+}
+:root[data-header-background] .calendar-header { overflow-y: clip; }
+:root[data-header-background] :is(.calendar-two-columns, .calendar-col-left) { position: relative; z-index: 0; }
+:root[data-header-background] :is(.calendar-header, .calendar-col-left)::before {
+  content: ''; position: absolute; top: calc(-1 * var(--header-art-shift)); left: 0; right: 0;
+  height: max(clamp(84px, var(--tab-header-width, 0px) / 4, 118px), (var(--tab-header-height, 60px) + var(--header-art-shift)) / 0.66);
+  z-index: -1; pointer-events: none;
+  background: url('/assets/drawables/calendar_header_light.webp') center 61% / cover no-repeat, color-mix(in oklab, var(--artwork-accent) 38%, #fff);
+  background-blend-mode: multiply; opacity: 0.26;
+  -webkit-mask: linear-gradient(transparent, rgb(0 0 0 / 0.5) 10%, #000 24%, #000 66%, transparent), var(--header-art-sides);
+  -webkit-mask-composite: source-in;
+  mask: linear-gradient(transparent, rgb(0 0 0 / 0.5) 10%, #000 24%, #000 66%, transparent), var(--header-art-sides);
+  mask-composite: intersect;
+}
+:root[data-header-background] .calendar-col-left::before {
+  top: calc(var(--calendar-top-padding, 8px) - var(--header-art-shift));
+  left: calc(-1 * var(--calendar-header-overhang, 0px)); right: calc(-1 * var(--calendar-header-overhang, 0px));
+}
+:root[data-header-background][data-theme="dark"] :is(.calendar-header, .calendar-col-left)::before {
+  background-image: url('/assets/drawables/calendar_header_dark.webp');
+  background-color: color-mix(in oklab, var(--artwork-accent) 55%, #fff); opacity: 0.18;
+}
+@media (orientation: portrait) {
+  :root[data-header-background] { --header-art-shift: 12px; }
+  /* Like Android phones, span the screen without side fades. */
+  :root[data-header-background][data-phone] { --header-art-sides: linear-gradient(#000, #000); }
+  :root[data-header-background][data-phone] :is(.calendar-header, .calendar-col-left)::before { left: calc((100% - 100vw) / 2); right: calc((100% - 100vw) / 2); }
+}
 .arrow-btn { width: 32px; height: 32px; min-height: 32px; flex-shrink: 0; align-self: center; padding: 0; color: var(--accent); }
 .arrow-btn svg { width: 20px; height: 20px; }
 .btn-today-pill { min-height: 44px; font-size: calc(14px * var(--font-scale)); }

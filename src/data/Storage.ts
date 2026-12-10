@@ -14,6 +14,7 @@ export interface AppSettings {
   theme: ThemeMode;
   accent: AccentColor;
   backgroundAccent: boolean;
+  headerBackground: boolean;
   fontScale: FontScale;
   holyDayMarkers: boolean;
   showHolyDaysInEvents: boolean;
@@ -39,6 +40,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   theme: 'system',
   accent: 'blue',
   backgroundAccent: true,
+  headerBackground: true,
   fontScale: defaultFontScale(),
   holyDayMarkers: true,
   showHolyDaysInEvents: false,

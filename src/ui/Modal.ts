@@ -1,5 +1,6 @@
 import { trackModalViewport } from './ModalViewport';
 import { initializeModalHistory } from './ModalHistory';
+import { bindSheetDrag } from './SheetDrag';
 
 const previousFocus = new WeakMap<HTMLElement, HTMLElement>();
 const viewportCleanup = new WeakMap<HTMLElement, () => void>();
@@ -11,6 +12,7 @@ export function setupModal(overlay: HTMLElement, onClose: () => void) {
   overlay.setAttribute('role', 'dialog');
   overlay.setAttribute('aria-modal', 'true');
   overlay.tabIndex = -1;
+  bindSheetDrag(overlay, onClose);
   overlay.addEventListener('keydown', event => {
     if (event.key === 'Escape') { event.preventDefault(); onClose(); }
     if (event.key !== 'Tab') return;

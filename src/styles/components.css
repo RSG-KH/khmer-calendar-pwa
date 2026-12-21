@@ -40,7 +40,7 @@
   background-color: var(--bg-color);
 }
 /* Let the initial top gap scroll away so the pinned row meets the scrollport edge. */
-.screen-container:has(> .calendar-two-columns, > .events-screen-container) { padding-top: 0; }
+.screen-container:has(> .calendar-two-columns, > .events-screen-container, > .settings-page) { padding-top: 0; }
 .screen-container, .calendar-col-left {
   scroll-padding-block-start: var(--tab-header-height, 0px);
 }

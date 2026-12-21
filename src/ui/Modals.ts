@@ -22,8 +22,9 @@ import { TimeAndLocationModal, timeAndLocationTitle } from './BirthplacePicker';
 import type { BirthplaceSelection } from '../data/Birthplaces';
 import { AstrologyDetailsModal, astrologyTitle, bindAstrologyTable, type AstrologyKind } from './AstrologyDetails';
 import { askAiButton, launchAiSearch } from './AskAi';
-import { formatEventSubtitle, getCustomEventTimeInfo } from './EventTime';
+import { editedEventTime, formatEventSubtitle, getCustomEventTimeInfo } from './EventTime';
 import { setupEventDateField } from './EventDateField';
+import { bindEventSharing } from './PersonalEventTransfer';
 
 function renderLocationEmoji(place: BirthplaceSelection | null): string {
   const country = place?.countryCode;
@@ -41,7 +42,7 @@ function renderTimePickButton(label: string, icon: string): string {
 
 /**
  * Maintainer-certified PWA date-details table (docs/maintainer-certified-calendar-ui.md).
- * Keep `☯️ 干支` in the first column header, followed by year/month/day and
+ * Keep `☯️ 四柱` in the first column header, followed by year/month/day and
  * the selected hour; the two body rows are sign and clash. `useEmoji`
  * controls this table only, while the date summary always uses emoji.
  */
@@ -63,8 +64,8 @@ function renderGanzhiTable(
   };
   return `
     <div class="ganzhi-table-wrap">
-      <table class="ganzhi-table${useEmoji ? ' emoji-animals' : ''}" aria-label="干支">
-        <thead><tr><th scope="col"><span class="ganzhi-heading"><span class="date-details-symbol" aria-hidden="true">☯️</span><span>干支</span></span></th>${columns.map(column => `<th scope="col">${label(column.key === 'day' ? 'day_column' : column.key === 'hour' ? 'hour_column' : column.key)}</th>`).join('')}</tr></thead>
+      <table class="ganzhi-table${useEmoji ? ' emoji-animals' : ''}" aria-label="${escapeHtml(astrologyTitle('ganzhi', khmer))}">
+        <thead><tr><th scope="col"><span class="ganzhi-heading"><span class="date-details-symbol" aria-hidden="true">☯️</span><span>四柱</span></span></th>${columns.map(column => `<th scope="col">${label(column.key === 'day' ? 'day_column' : column.key === 'hour' ? 'hour_column' : column.key)}</th>`).join('')}</tr></thead>
         <tbody>
           <tr><th scope="row">${label('sign')}</th>${columns.map((col, index) => `<td${col.key === 'year' ? ' class="highlight-cell"' : ''}>${animal(index, false)}</td>`).join('')}</tr>
           <tr><th scope="row">${label('clash')}</th>${columns.map((col, index) => `<td${col.key === 'year' ? ' class="highlight-cell"' : ''}>${animal(index, true)}</td>`).join('')}</tr>
@@ -246,7 +247,7 @@ export class DateDetailsDialogModal {
             ` : ''}
           </div>
 
-          <!-- Western Zodiac and Ganzhi -->
+          <!-- Western Zodiac and Four Pillars -->
           ${showHolyDay || showAstrology ? `
             <div class="card-divider" style="margin: 0;"></div>
           ` : ''}
@@ -392,6 +393,7 @@ export class EventDetailsDialogModal {
   private onEdit: (event: CalendarEvent) => void;
   private onDelete: (id: string) => void;
   private cleanupTitleCopy?: () => void;
+  private cleanupSharing?: () => void;
   private learnMoreModal = new LearnMoreModal();
 
   constructor(onEdit: (event: CalendarEvent) => void, onDelete: (id: string) => void) {
@@ -407,6 +409,8 @@ export class EventDetailsDialogModal {
 
   open(event: CalendarEvent, isKhmer: boolean) {
     this.cleanupTitleCopy?.();
+    this.cleanupSharing?.();
+    this.cleanupSharing = undefined;
     const title = isKhmer ? event.titleKm : event.titleEn;
     const parts = event.date.split('-').map(Number);
     const info = KhmerDateDetails.fromGregorian(parts[0], parts[1], parts[2]);
@@ -493,6 +497,7 @@ export class EventDetailsDialogModal {
             </div>
           ` : ''}
 
+          ${isCustom ? '<button type="button" class="btn-today-pill btn-ev-share" aria-haspopup="dialog"></button>' : ''}
           <div class="card-divider" style="margin: 4px 0;"></div>
 
           <!-- Category & Description -->
@@ -567,6 +572,7 @@ export class EventDetailsDialogModal {
     });
 
     if (isCustom) {
+      this.cleanupSharing = bindEventSharing(this.overlay, event, settings, isKhmer);
       this.overlay.querySelector('.btn-ev-edit')?.addEventListener('click', () => {
         this.close();
         this.onEdit(event);
@@ -600,6 +606,8 @@ export class EventDetailsDialogModal {
   close() {
     this.cleanupTitleCopy?.();
     this.cleanupTitleCopy = undefined;
+    this.cleanupSharing?.();
+    this.cleanupSharing = undefined;
     this.learnMoreModal.close();
     hideModal(this.overlay);
     this.overlay.innerHTML = '';
@@ -855,7 +863,8 @@ export class CustomEventModal {
 
       if (!title || !isSupportedDate(date)) return;
       if (!this.repeatField!.validate()) return;
-      const instant = time ? eventInstant(date, time, editorZone) : undefined;
+      const repeat = this.repeatField!.value();
+      const { instant, sourceTimeZone } = editedEventTime(existing, date, time, editorZone, repeat);
       const error = this.overlay.querySelector('.form-error')!;
       if (time && !instant) {
         error.textContent = L.text('ui.this_time_does_not_exist_because_the_local_clock_change.49ab61', isKhmer);
@@ -868,9 +877,10 @@ export class CustomEventModal {
         date,
         time: time || undefined,
         notes: notes || undefined,
-        instant: existing?.instant && date === initialDate && time === initialTime ? existing.instant : instant,
+        instant,
+        sourceTimeZone,
         remind: existing?.remind,
-        repeat: this.repeatField!.value()
+        repeat
       };
 
       try { Storage.saveCustomEventSync(event); }

@@ -1,0 +1,397 @@
+// Copyright (c) 2026 RSG-KH | Apache-2.0 License
+
+import { dateTimeInZone, isSupportedDate, namedTimeZone } from '../domain/DateTime';
+import { repeatDates, validRepeat } from '../domain/EventRepeat';
+import type { CustomEvent } from './Storage';
+import { type CalendarField, one, readRule, writeRule } from './ICalendarRecurrence';
+import {
+  CalendarLimitError, CalendarZone, calendarZones, check, civil, compactDate, DAY, isoDay, parseDate,
+  parseTimestamp, stamp, utcStamp
+} from './ICalendarTime';
+
+export { CalendarLimitError };
+export const MAX_CALENDAR_BYTES = 5 * 1024 * 1024;
+export const MAX_CALENDAR_EVENTS = 2000;
+export const MAX_TRANSFER_EVENTS = 24_000;
+export interface CalendarImport { events: CustomEvent[]; skipped: number; warnings: number }
+
+const uidSuffix = '@com.rsgkh.calendar';
+const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+const lost = new Set(['LOCATION', 'ATTACH', 'ORGANIZER', 'ATTENDEE', 'URL', 'GEO']);
+const encoder = new TextEncoder();
+const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+type ZoneLookup = ReturnType<typeof calendarZones>;
+
+// Foreign UIDs can contain email addresses or unsafe DOM identifiers. Use a
+// deterministic, opaque local key so edits in a reimport still match by UID.
+function stableId(key: string) {
+  const words = [0x811c9dc5, 0x9e3779b9, 0x85ebca6b, 0xc2b2ae35];
+  for (const byte of encoder.encode(key)) {
+    for (let i = 0; i < words.length; i++) words[i] = Math.imul(words[i] ^ byte, 0x01000193 + i * 6);
+  }
+  const hex = words.map(word => (word >>> 0).toString(16).padStart(8, '0')).join('');
+  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-');
+}
+
+// Android preserves UUIDs in this namespace. Legacy PWA IDs need a stable
+// alias so an edited event still has the same UID after a round trip.
+export function calendarId(id: string) {
+  return uuid.test(id) ? id : stableId('custom:' + id);
+}
+
+function unescape(value: string) {
+  return value.replace(/\\([nN\\;,])/g, (_, c) => c === 'n' || c === 'N' ? '\n' : c);
+}
+
+function text(field: CalendarField) {
+  const p = field.params;
+  check((p.get('VALUE') ?? 'TEXT').toUpperCase() === 'TEXT' &&
+    (p.get('CHARSET') ?? 'UTF-8').toUpperCase() === 'UTF-8' && !p.has('ENCODING'));
+  return unescape(field.value).trim();
+}
+
+// Split only outside quoted parameters (e.g. ALTREP="cid:a;b", TZID="+05:30").
+function property(line: string): CalendarField {
+  check(!/[\x00-\x08\x0a-\x1f\x7f]/.test(line));
+  let name = '', quoted = false, start = 0;
+  const params = new Map<string, string>();
+  for (let i = 0; i < line.length; i++) {
+    if (line[i] === '"') quoted = !quoted;
+    if (quoted || (line[i] !== ';' && line[i] !== ':')) continue;
+    const part = line.slice(start, i);
+    if (!start) {
+      check(/^[\w-]+$/.test(part));
+      name = part.toUpperCase();
+    } else {
+      const split = part.indexOf('=');
+      const key = part.slice(0, split).toUpperCase();
+      check(split > 0 && !params.has(key) && params.size < 32);
+      const value = part.slice(split + 1);
+      params.set(key, value.startsWith('"') && value.endsWith('"') ? value.slice(1, -1) : value);
+    }
+    if (line[i] === ':') return { name, params, value: line.slice(i + 1) };
+    start = i + 1;
+  }
+  throw new RangeError('Malformed calendar field');
+}
+
+function timestamp(field: CalendarField, defaultZone: CalendarZone, zones: ZoneLookup) {
+  check((field.params.get('VALUE') ?? 'DATE-TIME').toUpperCase() === 'DATE-TIME');
+  const { date, time, seconds, utc } = parseTimestamp(field.value);
+  const name = field.params.get('TZID');
+  check(!utc || name === undefined);
+  const zone = utc ? zones('UTC') : name === undefined ? defaultZone : zones(name.replace(/^\//, ''));
+  const ms = zone.instant(date, time) + seconds * 1000;
+  return { date, time, zone, ms, seconds, utc };
+}
+
+function checkEnd(fields: CalendarField[], start: number, untimed: boolean, display: CalendarZone, zones: ZoneLookup) {
+  const end = one(fields, 'DTEND');
+  const duration = one(fields, 'DURATION');
+  if (end) {
+    check(!duration);
+    if (untimed) {
+      check(end.params.get('VALUE')?.toUpperCase() === 'DATE' && !end.params.has('TZID') &&
+        end.value === compactDate(isoDay(start + DAY)));
+    } else check(timestamp(end, display, zones).ms > start);
+  }
+  if (duration) {
+    const value = duration.value;
+    if (untimed) check(/^\+?P0*1D$/i.test(value));
+    else check(/^\+?P(?:\d+W|(?:\d+D)?(?:T(?=\d)(?:\d+H)?(?:\d+M)?(?:\d+S)?)?)$/i.test(value) && /[1-9]/.test(value));
+  }
+}
+
+function visibleSeries(event: CustomEvent, zone: CalendarZone, display: CalendarZone) {
+  const rule = event.repeat!;
+  if (event.date > '1800-01-02') return false;
+  // Only an early anchor can move into view. Check the first later date(s)
+  // without expanding the whole series just to validate the year boundary.
+  const step = rule.frequency === 'days' ? rule.interval : rule.frequency === 'weekly' ? 7 : undefined;
+  const dates = step ? [step, 2 * step].filter(d => d <= (civil(rule.until) - civil(event.date)) / DAY)
+    .map(d => isoDay(civil(event.date) + d * DAY))
+    : repeatDates(event.date, rule, event.date, '1808-12-31').dates.slice(1, 2);
+  return dates.some(d => isSupportedDate(dateTimeInZone(new Date(zone.instant(d, event.time!, true)), display.name).date));
+}
+
+function parseEvent(fields: CalendarField[], display: CalendarZone, zones: ZoneLookup) {
+  const summary = one(fields, 'SUMMARY');
+  const start = one(fields, 'DTSTART');
+  check(summary && start && !one(fields, 'EXRULE'));
+  const title = text(summary);
+  const description = one(fields, 'DESCRIPTION');
+  const notes = description && text(description);
+  check(title && title.length <= 120 && (!notes || notes.length <= 2000));
+  const uidField = one(fields, 'UID');
+  const uid = uidField && text(uidField);
+  const series = !!one(fields, 'RRULE');
+  check(uid === undefined ? !series : uid.length > 0 && uid.length <= 1024);
+  const event: CustomEvent = { id: '', title, date: '', ...(notes ? { notes } : {}) };
+  const untimed = start.params.get('VALUE')?.toUpperCase() === 'DATE';
+  const originalZone = one(fields, 'X-KHMER-TZID');
+  const fold = one(fields, 'X-KHMER-OFFSET-SECONDS');
+  let zone = display;
+  if (untimed) {
+    check(!start.params.has('TZID') && !originalZone && !fold);
+    event.date = parseDate(start.value);
+    const savedZone = one(fields, 'X-KHMER-DATE-ZONE');
+    if (savedZone) zone = zones(savedZone.value);
+    checkEnd(fields, civil(event.date), true, display, zones);
+  } else {
+    const anchor = timestamp(start, display, zones);
+    check(anchor.seconds === 0);
+    zone = anchor.zone;
+    let ms = anchor.ms;
+    if (originalZone) {
+      check(anchor.utc && !series);
+      const source = zones(originalZone.value);
+      const local = dateTimeInZone(new Date(ms), source.name);
+      check(source.laterFold(local.date, local.time, source.offset(ms) / 1000) === ms);
+    }
+    if (fold) {
+      check(series && /^-?\d+$/.test(fold.value));
+      ms = zone.laterFold(anchor.date, anchor.time, Number(fold.value));
+    }
+    checkEnd(fields, ms, false, display, zones);
+    event.date = anchor.date;
+    event.time = anchor.time;
+    event.instant = new Date(ms).toISOString();
+  }
+  const repeat = readRule(fields, event, zone);
+  if (repeat) event.repeat = repeat;
+  const rounded = one(fields, 'X-KHMER-PWA-ROUNDED-ANCHOR');
+  if (rounded) {
+    check(rounded.value === 'TRUE' && repeat && event.instant && Date.parse(event.instant) % 60_000 !== 0);
+    event.instant = new Date(Math.ceil(Date.parse(event.instant) / 60_000) * 60_000).toISOString();
+  }
+  if (event.instant) {
+    const local = dateTimeInZone(new Date(event.instant), display.name);
+    check(isSupportedDate(local.date) || (repeat && visibleSeries(event, zone, display)));
+    if (!repeat) {
+      Object.assign(event, local);
+      // UTC DTSTART must have zero seconds and a supported year. Where it
+      // cannot, retain the original wall-time zone for a later export.
+      if (!canWriteUtc(Date.parse(event.instant))) event.sourceTimeZone = zone.name;
+    }
+  }
+  const own = uid?.endsWith(uidSuffix) && uid.slice(0, -uidSuffix.length);
+  event.id = own && uuid.test(own) ? own : stableId(uid ? 'uid:' + uid : JSON.stringify([title, notes, event.instant ?? event.date]));
+  return event;
+}
+
+function canWriteUtc(instant: number) {
+  return instant % 60_000 === 0 && isSupportedDate(isoDay(instant));
+}
+
+function unfold(bytes: Uint8Array) {
+  // A nonconforming producer can even fold partway through a Khmer character.
+  const data = new Uint8Array(bytes.length);
+  let length = 0;
+  for (let i = 0; i < bytes.length; i++) {
+    if (bytes[i] === 10 && (bytes[i + 1] === 32 || bytes[i + 1] === 9)) {
+      if (data[length - 1] === 13) length--;
+      i++;
+    } else data[length++] = bytes[i];
+  }
+  return utf8.decode(data.subarray(0, length)).replace(/^\uFEFF/, '');
+}
+
+interface Candidate { event: CustomEvent; uid?: string; warning: boolean }
+
+function readPart(bytes: Uint8Array, zones: ZoneLookup, display: CalendarZone, excluded: Set<string>, remaining: number) {
+  if (bytes.length > MAX_CALENDAR_BYTES) throw new CalendarLimitError('Calendar file too large');
+  const stack: string[] = [];
+  const candidates: Candidate[] = [];
+  const partUids = new Set<string>();
+  let finished = false, cancelled = false, count = 0;
+  let fields: CalendarField[] = [];
+  let invalid = false, alarm = false, size = 0, lines = 0;
+  for (const [line] of unfold(bytes).matchAll(/[^\r\n]+/g)) {
+    const begin = /^BEGIN:/i.test(line);
+    if (begin || /^END:/i.test(line)) {
+      check(line.length <= 80);
+      const component = line.slice(line.indexOf(':') + 1).toUpperCase();
+      check(/^[\w-]+$/.test(component));
+      if (begin) {
+        check(!finished && stack.length < 8 && (component === 'VCALENDAR') === (stack.length === 0));
+        if (component === 'VEVENT') {
+          check(stack.length === 1);
+          if (++count > MAX_CALENDAR_EVENTS || count > remaining) throw new CalendarLimitError('Too many calendar entries');
+          fields = [];
+          invalid = alarm = false;
+          size = lines = 0;
+        } else if (stack[1] === 'VEVENT') {
+          if (component === 'VALARM' && stack.length === 2) alarm = true;
+          else invalid = true;
+        }
+        stack.push(component);
+      } else {
+        check(component === stack.pop());
+        if (component === 'VCALENDAR') finished = true;
+        if (component === 'VEVENT') {
+          const uids = fields.filter(f => f.name === 'UID').map(f => unescape(f.value).trim()).filter(uid => uid.length <= 1024);
+          for (const uid of uids) partUids.add(uid);
+          if (fields.some(f => f.name === 'RECURRENCE-ID' || (f.name === 'STATUS' && /^CANCELLED$/i.test(f.value.trim())))) {
+            for (const uid of uids) excluded.add(uid);
+          } else if (!invalid) {
+            try {
+              const event = parseEvent(fields, display, zones);
+              const warning = alarm || fields.some(f => lost.has(f.name) ||
+                (event.time && (f.name === 'DTEND' || f.name === 'DURATION')));
+              candidates.push({ event, uid: uids[0], warning });
+            } catch (error) {
+              // An unsupported item must neither hide valid neighbors nor
+              // suppress a file-wide limit or an unexpected implementation error.
+              if (!(error instanceof RangeError)) throw error;
+            }
+          }
+        }
+      }
+    } else if (stack[1] === 'VEVENT') {
+      size += line.length;
+      if (++lines > 512 || size > 128 * 1024 || line.length > 8192) invalid = true;
+      // Inspect detached overrides even when the component is too big to save.
+      if (stack.length !== 2 || (invalid && !/^(?:UID|RECURRENCE-ID|STATUS)[;:]/i.test(line))) continue;
+      try { fields.push(property(line)); } catch { invalid = true; }
+    } else if (stack.length === 1) {
+      const field = property(line);
+      if (field.name === 'VERSION') check(field.value === '2.0');
+      if (field.name === 'CALSCALE') check(field.value.toUpperCase() === 'GREGORIAN');
+      if (field.name === 'METHOD' && field.value.toUpperCase() === 'CANCEL') cancelled = true;
+    } else check(stack.length);
+  }
+  check(finished && !stack.length);
+  if (cancelled) for (const uid of partUids) excluded.add(uid);
+  return { candidates: cancelled ? [] : candidates, count };
+}
+
+export function readCalendars(parts: readonly Uint8Array[], defaultZone: string): CalendarImport {
+  const zones = calendarZones();
+  const display = zones(defaultZone);
+  const candidates: Candidate[] = [];
+  const excluded = new Set<string>();
+  let count = 0;
+  for (const part of parts) {
+    const parsed = readPart(part, zones, display, excluded, MAX_TRANSFER_EVENTS - count);
+    count += parsed.count;
+    candidates.push(...parsed.candidates);
+  }
+  // A detached override or cancellation can be in a different archive part.
+  const accepted = candidates.filter(c => !c.uid || !excluded.has(c.uid));
+  return { events: accepted.map(c => c.event), skipped: count - accepted.length, warnings: accepted.filter(c => c.warning).length };
+}
+
+export function readCalendar(bytes: Uint8Array, defaultZone: string): CalendarImport {
+  return readCalendars([bytes], defaultZone);
+}
+
+function escape(value: string) {
+  return value.replace(/[\x00-\x08\x0e-\x1f\x7f]/g, '\ufffd')
+    .replace(/[\\;,]/g, '\\$&').replace(/\r\n|[\n\r\v\f]/g, '\\n');
+}
+
+function zoneOffset(ms: number) {
+  const seconds = Math.abs(ms) / 1000;
+  const two = (n: number) => String(Math.floor(n)).padStart(2, '0');
+  return (ms < 0 ? '-' : '+') + two(seconds / 3600) + two(seconds / 60 % 60) + (seconds % 60 ? two(seconds % 60) : '');
+}
+
+function writeZone(zone: CalendarZone, first: number, last: number, line: (s: string) => void) {
+  function observance(at: number, from: number, to: number) {
+    const kind = to > from ? 'DAYLIGHT' : 'STANDARD';
+    line('BEGIN:' + kind);
+    line('DTSTART:' + stamp(at + from));
+    line('TZOFFSETFROM:' + zoneOffset(from));
+    line('TZOFFSETTO:' + zoneOffset(to));
+    line('END:' + kind);
+  }
+  line('BEGIN:VTIMEZONE');
+  line('TZID:' + zone.name);
+  const from = zone.offset(first);
+  observance(first, from, from);
+  for (const change of zone.changes(first, last)) observance(change.at, change.from, change.to);
+  line('END:VTIMEZONE');
+}
+
+export function writeCalendar(events: readonly CustomEvent[], defaultZone: string): Uint8Array<ArrayBuffer> {
+  if (events.length > MAX_CALENDAR_EVENTS) throw new CalendarLimitError('Too many calendar entries');
+  const lines: string[] = [];
+  let size = 0;
+  function line(value: string) {
+    check(!/[\n\r]/.test(value));
+    const data = encoder.encode(value);
+    for (let i = 0; i < data.length;) {
+      let end = Math.min(data.length, i + (i ? 74 : 75));
+      while (end < data.length && (data[end] & 0xc0) === 0x80) end--;
+      size += (i ? 1 : 0) + end - i + 2;
+      if (size > MAX_CALENDAR_BYTES) throw new CalendarLimitError('Calendar file too large');
+      lines.push((i ? ' ' : '') + utf8.decode(data.subarray(i, end)) + '\r\n');
+      i = end;
+    }
+  }
+
+  const zones = calendarZones();
+  const ranges = new Map<CalendarZone, { first: number; last: number }>();
+  const entries = events.map(event => {
+    check(event.id && event.title.trim() && event.title.length <= 120 && (event.notes?.length ?? 0) <= 2000 && isSupportedDate(event.date));
+    check(!event.repeat || validRepeat(event.date, event.repeat));
+    let zone = zones(namedTimeZone(event.repeat?.timeZone ?? defaultZone));
+    const date = compactDate(event.date);
+    if (!event.time) {
+      check(!event.instant);
+      return { event, zone, start: ';VALUE=DATE:' + date };
+    }
+    let instant = event.instant ? Date.parse(event.instant) : zone.instant(event.date, event.time);
+    check(Number.isFinite(instant) && instant % 1000 === 0);
+    // One-off events are instants. Their saved display date may have been
+    // recorded in a different zone. Series must retain the original wall time.
+    if (!event.repeat && canWriteUtc(instant)) {
+      return { event, zone, start: ':' + utcStamp(instant) };
+    }
+    if (!event.repeat && event.sourceTimeZone) zone = zones(event.sourceTimeZone);
+    // Historical IANA offsets can include seconds. Older PWA editors
+    // resolved these to the next UTC minute. Keep the saved anchor for a
+    // PWA reimport while emitting its exact local wall time to other readers.
+    let rounded = false;
+    if (event.repeat && instant % 60_000 === 0 && zone.offset(instant) % 60_000 !== 0) {
+      const exact = zone.instant(event.date, event.time);
+      check(Math.ceil(exact / 60_000) * 60_000 === instant);
+      instant = exact;
+      event = { ...event, instant: new Date(exact).toISOString() };
+      rounded = true;
+    }
+    const wall = instant + zone.offset(instant);
+    check(event.repeat ? civil(event.date, event.time) === wall : wall % 60_000 === 0 && isSupportedDate(isoDay(wall)));
+    const local = stamp(wall);
+    if (zone.name === 'UTC') return { event, zone, start: ':' + local + 'Z' };
+    const first = instant - 2 * DAY;
+    const last = civil(event.repeat?.until ?? isoDay(wall)) + 2 * DAY;
+    const prior = ranges.get(zone);
+    ranges.set(zone, { first: Math.min(first, prior?.first ?? first), last: Math.max(last, prior?.last ?? last) });
+    const name = zone.name.includes(':') ? '"' + zone.name + '"' : zone.name;
+    return { event, zone, start: ';TZID=' + name + ':' + local, rounded };
+  });
+
+  line('BEGIN:VCALENDAR');
+  line('VERSION:2.0');
+  line('PRODID:-//RSG-KH//Khmer Calendar PWA//EN');
+  line('CALSCALE:GREGORIAN');
+  for (const [zone, { first, last }] of ranges) writeZone(zone, first, last, line);
+  const now = utcStamp(Date.now());
+  for (const { event, zone, start, rounded } of entries) {
+    line('BEGIN:VEVENT');
+    line('UID:' + calendarId(event.id) + uidSuffix);
+    line('DTSTAMP:' + now);
+    line('DTSTART' + start);
+    line('SUMMARY:' + escape(event.title));
+    if (event.notes) line('DESCRIPTION:' + escape(event.notes));
+    if (event.repeat) {
+      if (rounded) line('X-KHMER-PWA-ROUNDED-ANCHOR:TRUE');
+      if (!event.time) line('X-KHMER-DATE-ZONE:' + zone.name);
+      writeRule(event, zone, line);
+    }
+    line('END:VEVENT');
+  }
+  line('END:VCALENDAR');
+  return encoder.encode(lines.join(''));
+}

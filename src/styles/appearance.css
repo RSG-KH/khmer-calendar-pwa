@@ -120,7 +120,7 @@ svg { flex-shrink: 0; }
 }
 :root[data-header-background][data-theme="dark"] :is(.calendar-header, .calendar-col-left)::before {
   background-image: url('/assets/drawables/calendar_header_dark.webp');
-  background-color: color-mix(in oklab, var(--artwork-accent) 55%, #fff); opacity: 0.18;
+  background-color: color-mix(in oklab, var(--artwork-accent) 55%, #fff);
 }
 @media (orientation: portrait) {
   :root[data-header-background] { --header-art-shift: 12px; }
@@ -241,6 +241,25 @@ svg { flex-shrink: 0; }
 .add-event-button { width: 44px; height: 44px; border: 0; background: transparent; color: var(--accent); display: grid; place-items: center; cursor: pointer; }
 .add-event-button svg { width: 26px; height: 26px; fill: currentColor; }
 .settings-container { width: 100%; padding: 6px 0 24px; }
+.settings-menu button { width: 100%; min-height: 52px; border-inline: 0; border-bottom: 0; background: transparent; color: var(--text-primary); cursor: pointer; }
+.settings-menu .settings-title { flex: 1; text-align: start; }
+.settings-menu-icon, .settings-chevron { display: flex; flex: none; color: var(--accent); }
+.settings-menu-icon svg { width: 22px; height: 22px; }
+.settings-menu-icon svg:not([fill]), .settings-chevron svg, .settings-back svg { fill: currentColor; }
+.settings-chevron svg { width: 20px; height: 20px; color: var(--on-surface-variant); }
+.settings-page { padding-top: 0; }
+.settings-header {
+  display: flex; align-items: center; gap: 10px; background: var(--bg-color);
+  position: sticky; top: 0; z-index: 2; padding-block: 4px 8px; margin-bottom: 8px;
+}
+.settings-header h1 { font-size: calc(20px * var(--font-scale)); font-weight: 600; line-height: 1.4; }
+.settings-back {
+  display: grid; place-items: center; flex: none; width: 44px; height: 44px;
+  color: var(--accent); background: transparent; border: 0; border-radius: 50%; cursor: pointer;
+}
+.settings-back svg { width: 28px; height: 28px; }
+.settings-menu button:focus-visible, .settings-back:focus-visible { outline-offset: -3px; }
+.settings-container .section-label { text-transform: uppercase; }
 .section-label { padding: 0 16px 7px; font-size: calc(12px * var(--font-scale)); font-weight: 500; color: var(--on-surface-variant); }
 .settings-card { border: 0; border-radius: 14px; margin-bottom: 26px; }
 .settings-row { min-height: 45px; gap: 14px; padding: 10px 16px; border-top: 1px solid var(--outline); }

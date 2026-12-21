@@ -1,0 +1,62 @@
+/* Personal calendars use the existing Settings cards and modal sheet layout. */
+.transfer-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  padding: 16px;
+  gap: 14px;
+  overflow-wrap: anywhere;
+}
+.transfer-card .settings-subtitle { font-size: calc(14px * var(--font-scale)); }
+.transfer-primary, .transfer-outline, .btn-ev-share {
+  display: inline-flex;
+  max-width: 100%;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  text-align: center;
+  line-height: 1.5;
+  padding: 8px 16px;
+  border-radius: 22px;
+  overflow-wrap: anywhere;
+}
+.transfer-primary { background: var(--accent); color: var(--on-accent); }
+.transfer-card [aria-busy="true"] { opacity: 0.6; cursor: progress; }
+.transfer-outline { border: 1px solid var(--accent); }
+.btn-ev-share {
+  align-self: flex-start;
+  flex: none;
+  padding-inline: 8px;
+  font-weight: 500;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.transfer-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-width: 480px;
+  overflow-wrap: anywhere;
+}
+.transfer-dialog h2 { font-size: calc(18px * var(--font-scale)); line-height: 1.4; font-weight: 600; }
+.transfer-dialog strong { color: var(--text-primary); font-weight: 500; }
+.transfer-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  color: var(--on-surface-variant);
+  line-height: 1.6;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.transfer-body:empty { display: none; }
+.transfer-body > * { flex: none; }
+.transfer-list { list-style: none; }
+.transfer-list li { padding-block: 10px; border-top: 1px solid var(--outline); }
+.transfer-list p { font-size: calc(13px * var(--font-scale)); }
+.transfer-more { align-self: center; }
+.transfer-actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+.modal-compact .transfer-body { flex: none; overflow: visible; }

@@ -1,8 +1,23 @@
 // Copyright (c) 2026 RSG-KH | Apache-2.0 License
 
 import type { CalendarEvent } from '../data/EventRepository';
+import type { CustomEvent } from '../data/Storage';
 import { CalendarWords, L } from '../data/i18n';
 import { TodayTimeZone, dateTimeInZone, eventInstant, localOffsetLabel } from '../domain/DateTime';
+
+// Keep the exact instant for text-only edits and when ending a series. Some
+// historic offsets contain seconds which the editor's HH:mm cannot represent.
+export function editedEventTime(existing: CustomEvent | undefined, date: string, time: string,
+  zone: string, repeat: CustomEvent['repeat']) {
+  if (!time) return {};
+  const source = existing?.repeat?.timeZone ?? existing?.sourceTimeZone;
+  const unchanged = existing?.instant && date === existing.date && time === existing.time;
+  if (unchanged && (!repeat || !source || source === repeat.timeZone)) {
+    return { instant: existing.instant, sourceTimeZone: repeat ? undefined : source };
+  }
+  // A new series follows the wall time in its own zone.
+  return { instant: eventInstant(date, time, repeat?.timeZone ?? zone) };
+}
 
 export interface EventTimeRow {
   time: string;
@@ -16,16 +31,14 @@ export interface CustomEventTimeInfo {
   rows: EventTimeRow[];
 }
 
-export function getCustomEventTimeInfo(
+// A list row needs only the zone label. Convert both clocks and shifted dates
+// once the user opens a particular event.
+function zoneLabels(
   event: Pick<CalendarEvent, 'date' | 'time' | 'instant'>,
   khmer: boolean,
   zone: TodayTimeZone
-): CustomEventTimeInfo {
-  if (!event.time) {
-    return { isDifferentZone: false, activeZoneLabel: '', rows: [] };
-  }
-
-  const instantIso = event.instant ?? eventInstant(event.date, event.time, zone);
+) {
+  const instantIso = event.instant ?? eventInstant(event.date, event.time!, zone);
   const instantDate = instantIso ? new Date(instantIso) : new Date(`${event.date}T${event.time}:00Z`);
   const localOffset = localOffsetLabel(instantDate);
   const isDifferentZone = localOffset !== 'UTC+7';
@@ -36,7 +49,18 @@ export function getCustomEventTimeInfo(
   const activeZoneLabel = isDifferentZone
     ? (zone === 'cambodia' ? cambodiaLabel : localLabel)
     : '';
+  return { instantDate, isDifferentZone, localLabel, cambodiaLabel, activeZoneLabel };
+}
 
+export function getCustomEventTimeInfo(
+  event: Pick<CalendarEvent, 'date' | 'time' | 'instant'>,
+  khmer: boolean,
+  zone: TodayTimeZone
+): CustomEventTimeInfo {
+  if (!event.time) {
+    return { isDifferentZone: false, activeZoneLabel: '', rows: [] };
+  }
+  const { instantDate, isDifferentZone, localLabel, cambodiaLabel, activeZoneLabel } = zoneLabels(event, khmer, zone);
   if (!isDifferentZone) {
     const singleLabel = zone === 'cambodia' ? cambodiaLabel : L.text('ui.local_time.541b44', khmer);
     return {
@@ -94,9 +118,9 @@ export function formatEventSubtitle(
     return includeTime ? `${kindLabel} · ${event.time}` : kindLabel;
   }
 
-  const info = getCustomEventTimeInfo(event, khmer, zone);
-  if (info.isDifferentZone && info.activeZoneLabel) {
-    return `${kindLabel}${includeTime ? ` · ${event.time}` : ''} · ${info.activeZoneLabel}`;
+  const { activeZoneLabel } = zoneLabels(event, khmer, zone);
+  if (activeZoneLabel) {
+    return `${kindLabel}${includeTime ? ` · ${event.time}` : ''} · ${activeZoneLabel}`;
   }
 
   return includeTime ? `${kindLabel} · ${event.time}` : kindLabel;

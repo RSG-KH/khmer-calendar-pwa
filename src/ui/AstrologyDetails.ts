@@ -83,17 +83,18 @@ export function astrologySearchQuery(details: AstrologyDetails): string {
 
   if (kind === 'ganzhi') {
     const validPillars = details.ganzhi.filter(col => col.pillar !== null);
+    const title = astrologyTitle(kind, khmer);
     let intro: string;
     if (khmer) {
       const datePart = date
         ? ` ដែលត្រូវនឹងថ្ងៃទី ${CalendarWords.number(date.day, true)} ${CalendarWords.month(date.month, true)} ឆ្នាំ ${CalendarWords.number(date.year, true)}${time ? formatKhmerGanzhiTime(time) : ''}`
         : '';
-      intro = `ចូរពន្យល់អត្ថន័យតាមហោរាសាស្ត្រចិន(干支)${datePart}៖`;
+      intro = `ចូរពន្យល់អត្ថន័យនៃ${title} តាមហោរាសាស្ត្រចិន${datePart}៖`;
     } else {
       const datePart = date
         ? ` for ${CalendarWords.month(date.month, false)} ${date.day}, ${date.year}${time ? `, at ${time}` : ''}`
         : '';
-      intro = `Please explain the traditional astrological meanings of the Chinese Ganzhi (干支)${datePart}:`;
+      intro = `Please explain the traditional astrological meanings of the ${title}${datePart}:`;
     }
 
     const lines = validPillars.map(({ key, pillar }, index) => {

@@ -14,6 +14,7 @@ import {
 import { KhmerCalendar, calendarEngine, toEpochDay, fromEpochDay } from '../domain/KhmerCalendar';
 import { EventDateOverride, GregorianDate, createRule, type RecurrenceRule as EngineRecurrenceRule } from 'khmer-calendar-engine';
 import { L } from './i18n';
+import { namedTimeZone } from '../domain/DateTime';
 import { Storage } from './Storage';
 import { customEventOccurrences } from './CustomEventOccurrences';
 import type { EventRepeat } from '../domain/EventRepeat';
@@ -319,8 +320,9 @@ export class EventRepository {
   }
 
   private static customForRange(from: string, through: string): CalendarEvent[] {
-    const zone = Storage.getSettings().todayTimeZone;
-    return Storage.getCustomEvents().flatMap(event => customEventOccurrences(event, from, through, zone))
+    // Resolve the device zone once per list, including every repeated occurrence.
+    const zone = namedTimeZone(Storage.getSettings().todayTimeZone);
+    return Storage.getCustomEvents(zone).flatMap(event => customEventOccurrences(event, from, through, zone))
       .map(c => ({
         id: c.id, seriesId: c.seriesId, repeat: c.repeat, date: c.date,
         titleKm: c.title, titleEn: c.title, kind: 'CUSTOM', basis: 'custom',

@@ -16,10 +16,14 @@ export function setupModal(overlay: HTMLElement, onClose: () => void) {
   overlay.addEventListener('keydown', event => {
     if (event.key === 'Escape') { event.preventDefault(); onClose(); }
     if (event.key !== 'Tab') return;
-    const elements = Array.from(overlay.querySelectorAll<HTMLElement>(focusableSelector)).filter(element => element.getClientRects().length > 0);
-    const first = elements[0];
-    const last = elements[elements.length - 1];
-    if (!first) { event.preventDefault(); overlay.focus(); return; }
+    // Busy dates can contain thousands of buttons. Only the two ends of the
+    // focus loop need layout checks.
+    const elements = overlay.querySelectorAll<HTMLElement>(focusableSelector);
+    let start = 0, end = elements.length - 1;
+    while (start <= end && !elements[start].getClientRects().length) start++;
+    if (start > end) { event.preventDefault(); overlay.focus(); return; }
+    while (end > start && !elements[end].getClientRects().length) end--;
+    const first = elements[start], last = elements[end];
     if (event.shiftKey && (document.activeElement === first || document.activeElement === overlay)) {
       event.preventDefault(); last.focus();
     } else if (!event.shiftKey && document.activeElement === last) {

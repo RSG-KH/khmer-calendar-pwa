@@ -452,12 +452,12 @@
     "en": "Buddhist Era"
   },
   "ui.buddhist_holy_days_in_calendar.d1e9b6": {
-    "km": "ថ្ងៃសីលក្នុងប្រតិទិន",
-    "en": "Buddhist holy days in calendar"
+    "km": "បង្ហាញក្នុងប្រតិទិន",
+    "en": "Show in calendar"
   },
   "ui.buddhist_holy_days_in_events.53e502": {
-    "km": "ថ្ងៃសីលក្នុងព្រឹត្តិការណ៍",
-    "en": "Buddhist holy days in events"
+    "km": "បង្ហាញក្នុងព្រឹត្តិការណ៍",
+    "en": "Show in events"
   },
   "ui.calendar.beb873": {
     "km": "ប្រតិទិន",
@@ -688,12 +688,12 @@
     "en": "Settings"
   },
   "ui.show_in_the_events_list_and_filters.425758": {
-    "km": "បង្ហាញក្នុងបញ្ជីព្រឹត្តិការណ៍ និងតម្រង",
-    "en": "Show in the events list and filters"
+    "km": "ថ្ងៃសីលក្នុងបញ្ជីព្រឹត្តិការណ៍ និងតម្រង",
+    "en": "Holy days in event lists and filters"
   },
   "ui.show_lotus_markers_and_holy_days.c9d0bc": {
-    "km": "បង្ហាញផ្កាឈូក និងថ្ងៃសីល",
-    "en": "Show lotus markers and holy days"
+    "km": "ផ្កាឈូក ថ្ងៃសីល និងថ្ងៃកោរ",
+    "en": "Lotus markers, holy and shaving days"
   },
   "ui.show_sundays_in_red_like_holidays.245681": {
     "km": "បង្ហាញពណ៌ក្រហមដូចថ្ងៃឈប់សម្រាក",
@@ -787,13 +787,9 @@
     "km": "ក្នុងកាលបរិច្ឆេទ និងព្រឹត្តិការណ៍លម្អិត",
     "en": "In date and event details"
   },
-  "ui.show_western_zodiac": {
-    "km": "បង្ហាញតារានិករ",
-    "en": "Show western zodiac"
-  },
   "ui.show_western_zodiac_subtitle": {
-    "km": "ក្នុងកាលបរិច្ឆេទសង្ខេប និងលម្អិត",
-    "en": "In date summary and details"
+    "km": "រាសីព្រះអាទិត្យ រាសីព្រះចន្ទ និងរាសីរះ",
+    "en": "Sun, Moon and Rising signs"
   },
   "about.calendar_engine": {
     "km": "កាលបរិច្ឆេទចន្ទគតិ ថ្ងៃសីល និងថ្ងៃចូលឆ្នាំ សម្រាប់ឆ្នាំ១៨០០–២២០០ គណនាដោយ Khmer Calendar Engine។",
@@ -895,21 +891,13 @@
     "km": "ហោរាសាស្ត្រ និងរាសីចក្រ",
     "en": "Astrology & Zodiac"
   },
-  "ui.enable_astrology_zodiac": {
-    "km": "បើកហោរាសាស្ត្រ និងរាសីចក្រ",
-    "en": "Enable astrology and zodiac"
-  },
-  "ui.enable_astrology_zodiac_subtitle": {
-    "km": "តារានិករ និងហោរាសាស្ត្រ 干支",
-    "en": "Western zodiac and Chinese Ganzhi"
-  },
   "ui.set_time_for_past_future": {
     "km": "ម៉ោងអតីតកាល និងអនាគតកាល",
     "en": "Set time for past and future"
   },
   "ui.set_time_for_past_future_subtitle": {
-    "km": "សម្រាប់តារានិករ និងហោរាសាស្ត្រ 干支",
-    "en": "For western zodiac and Chinese Ganzhi"
+    "km": "សម្រាប់តារានិករ និងសសរទាំង៤",
+    "en": "For Western Zodiac and Four Pillars"
   },
   "ui.location_for_rising_sign": {
     "km": "កំណត់ទីតាំងសម្រាប់រាសីរះ",
@@ -917,7 +905,7 @@
   },
   "ui.location_for_rising_sign_subtitle": {
     "km": "សម្រាប់តារានិករ · Big 3",
-    "en": "For western zodiac · Big 3"
+    "en": "For Western Zodiac · Big 3"
   },
   "ui.ganzhi_clash": {
     "km": "សត្វឆុង",
@@ -928,12 +916,12 @@
     "en": "Day"
   },
   "ui.ganzhi_emoji_subtitle": {
-    "km": "ជ្រើសរើសរវាង Emoji និងឈ្មោះ",
-    "en": "Choose between Emoji and name"
+    "km": "បង្ហាញ Emoji ជំនួសឈ្មោះ",
+    "en": "Show emoji instead of names"
   },
   "ui.ganzhi_emoji_toggle": {
-    "km": "ប្រើ Emoji សម្រាប់សត្វ 干支",
-    "en": "Use emoji for Ganzhi animals"
+    "km": "ប្រើ Emoji សម្រាប់សត្វ",
+    "en": "Use animal emoji"
   },
   "ui.ganzhi_hour_column": {
     "km": "ម៉ោង",
@@ -955,13 +943,9 @@
     "km": "ឆ្នាំ",
     "en": "Year"
   },
-  "ui.show_chinese_ganzhi": {
-    "km": "បង្ហាញហោរាសាស្ត្រចិន (干支)",
-    "en": "Show Chinese Ganzhi (干支)"
-  },
   "ui.show_chinese_ganzhi_subtitle": {
-    "km": "ក្នុងកាលបរិច្ឆេទសង្ខេប និងលម្អិត",
-    "en": "In date summary and details"
+    "km": "សសរឆ្នាំ ខែ ថ្ងៃ និងម៉ោង",
+    "en": "Year, month, day and hour pillars"
   },
   "ui.show_observances": {
     "km": "ទិវា និងពិធីបុណ្យ (ឥតឈប់សម្រាក)",
@@ -970,10 +954,6 @@
   "ui.show_observances_subtitle": {
     "km": "បង្ហាញក្នុងប្រតិទិន និងបញ្ជីព្រឹត្តិការណ៍",
     "en": "In calendar and event list"
-  },
-  "ui.use_emoji_for_western_zodiac": {
-    "km": "ប្រើ Emoji សម្រាប់តារានិករ",
-    "en": "Use emoji for western zodiac"
   },
   "ui.western_zodiac_big3": {
     "km": "Big 3",
@@ -1004,7 +984,71 @@
     "km": "តារានិករ · Big 3"
   },
   "ui.chinese_ganzhi_title": {
-    "en": "Chinese Ganzhi (干支)",
-    "km": "ហោរាសាស្ត្រចិន (干支)"
+    "en": "Four Pillars (四柱)",
+    "km": "សសរទាំង៤ (四柱)"
+  },
+  "location.title": {
+    "en": "Time and location",
+    "km": "ម៉ោង និងទីតាំង"
+  },
+  "personal_transfer.title": {
+    "km": "នាំចូល និងនាំចេញ",
+    "en": "Import & Export"
+  },
+  "ui.back": {
+    "km": "ត្រឡប់ក្រោយ",
+    "en": "Back"
+  },
+  "ui.other_settings": {
+    "km": "ការកំណត់ផ្សេងៗ",
+    "en": "Other settings"
+  },
+  "ui.calendar_general": {
+    "km": "ទូទៅ",
+    "en": "General"
+  },
+  "ui.calendar_weekdays": {
+    "km": "ថ្ងៃក្នុងសប្ដាហ៍",
+    "en": "Weekdays"
+  },
+  "ui.buddhist_observances": {
+    "km": "ថ្ងៃសីល និងថ្ងៃកោរ",
+    "en": "Buddhist Observances"
+  },
+  "ui.buddhist_calendar_toggle_description": {
+    "km": "បង្ហាញថ្ងៃសីល និងថ្ងៃកោរក្នុងប្រតិទិន",
+    "en": "Show Buddhist holy days and shaving days in calendar"
+  },
+  "ui.buddhist_events_toggle_description": {
+    "km": "បង្ហាញថ្ងៃសីលក្នុងព្រឹត្តិការណ៍",
+    "en": "Show Buddhist holy days in events"
+  },
+  "ui.western_zodiac_title": {
+    "km": "តារានិករ",
+    "en": "Western Zodiac"
+  },
+  "ui.enable": {
+    "km": "បើកដំណើរការ",
+    "en": "Enable"
+  },
+  "ui.western_emoji_toggle": {
+    "km": "ប្រើ Emoji",
+    "en": "Use emoji"
+  },
+  "ui.western_emoji_subtitle": {
+    "km": "បង្ហាញ Emoji ជំនួសឈ្មោះ",
+    "en": "Show emoji instead of names"
+  },
+  "ui.western_emoji_toggle_description": {
+    "km": "ប្រើ Emoji សម្រាប់តារានិករ",
+    "en": "Use emoji for Western Zodiac"
+  },
+  "ui.ganzhi_emoji_toggle_description": {
+    "km": "ប្រើ Emoji សត្វសម្រាប់សសរទាំង៤",
+    "en": "Use animal emoji for Four Pillars"
+  },
+  "ui.shared_settings": {
+    "km": "ការកំណត់រួម",
+    "en": "Shared Settings"
   }
 }

@@ -1214,7 +1214,7 @@ test('astrology settings gate zodiac and Ganzhi calculations in dialogs', async 
   const { EventRepository } = await server.ssrLoadModule('/src/data/EventRepository.ts');
 
   assert.equal(DEFAULT_SETTINGS.showWesternZodiac, true, 'Default settings must have showWesternZodiac on');
-  assert.equal(DEFAULT_SETTINGS.enableAstrologyAndZodiac, true, 'Master astrology switch is on by default');
+  assert.equal(DEFAULT_SETTINGS.showGanzhi, true, 'Four Pillars is on by default');
 
   const dateModal = new DateDetailsDialogModal(() => {}, () => {});
   const eventModal = new EventDetailsDialogModal(() => {}, () => {});
@@ -1365,7 +1365,7 @@ test('astrology settings gate zodiac and Ganzhi calculations in dialogs', async 
     Zodiac.getWesternDrawable = originalWesternDrawable;
   }
 
-  // Master off: keep the individual preferences on, but do not enter either engine path.
+  // Upgrading from a disabled master must keep both engine paths inactive.
   Storage.saveSettings({ ...DEFAULT_SETTINGS, enableAstrologyAndZodiac: false });
   assert.deepEqual(enabledAstrologyFeatures(Storage.getSettings()), { western: false, ganzhi: false });
   Zodiac.forMonthDay = () => { throw new Error('Master-disabled Western sign lookup ran'); };
@@ -1385,8 +1385,8 @@ test('astrology settings gate zodiac and Ganzhi calculations in dialogs', async 
     Zodiac.forMonthDay = originalSignLookup;
     Zodiac.getWesternDrawable = originalWesternDrawable;
   }
-  assert.equal(Storage.getSettings().showWesternZodiac, true, 'Master off preserves Western choice');
-  assert.equal(Storage.getSettings().showGanzhi, true, 'Master off preserves Ganzhi choice');
+  assert.equal(Storage.getSettings().showWesternZodiac, false, 'Migrated Western Zodiac stays off');
+  assert.equal(Storage.getSettings().showGanzhi, false, 'Migrated Four Pillars stays off');
 
   // Emoji toggle for Western Zodiac
   Storage.saveSettings({ ...DEFAULT_SETTINGS, showWesternZodiac: true, useEmojiForWesternZodiac: true });

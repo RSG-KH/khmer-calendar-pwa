@@ -5,7 +5,7 @@ function modalDepth(state: unknown): number {
   return typeof depth === 'number' && Number.isSafeInteger(depth) && depth > 0 ? depth : 0;
 }
 
-/** One same-document history entry per open popup, without serializing drafts. */
+/** One same-document history entry per Settings subpage or popup, without serializing drafts. */
 export class ModalHistory {
   private stack: { key: object; close: () => void }[] = [];
   private depth: number;

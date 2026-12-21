@@ -13,7 +13,7 @@ import { Icons } from './ui/Icons';
 import { MonthPickerModal, CustomEventModal, DateDetailsDialogModal, EventDetailsDialogModal } from './ui/Modals';
 import { dateTimeInZone, todayInZone } from './domain/DateTime';
 import { escapeHtml } from './ui/html';
-import { renderSettings } from './ui/Settings';
+import { renderSettings, type SettingsPage } from './ui/Settings';
 import { isAndroid, isPhone, prefersNativeScrollbars } from './ui/Platform';
 import { applyInstallMetadata } from './ui/InstallMetadata';
 import { bindAutoHideScrollbars } from './ui/Scrollbars';
@@ -51,6 +51,9 @@ class KhmerCalendarApp {
   private eventsFilter: number = 0; // 0 = All, 1 = Holidays, 2 = Observances, 3 = Holy Days, 4 = Custom
   private eventsSearchQuery: string = '';
   private cleanupSettings?: () => void;
+  private settingsPage: SettingsPage | null = null;
+  private settingsScrollTop = 0;
+  private readonly settingsHistoryKey = {};
   private cleanupWeekdays?: () => void;
   private cleanupLunarLabels?: () => void;
   private cleanupCalendarWidth?: () => void;
@@ -254,6 +257,11 @@ class KhmerCalendarApp {
           this.eventsFilter = 0;
           this.eventsSearchQuery = '';
         }
+        if (this.settingsPage) {
+          if (nextPage === 2) return this.navigateSettings(null);
+          initializeModalHistory()?.hide(this.settingsHistoryKey);
+          this.settingsPage = null;
+        }
         this.activePage = nextPage;
         this.render();
       });
@@ -267,7 +275,7 @@ class KhmerCalendarApp {
     } else {
       this.renderSettingsScreen(screenContainer);
     }
-    const header = screenContainer.querySelector<HTMLElement>('.calendar-header, .events-header');
+    const header = screenContainer.querySelector<HTMLElement>('.calendar-header, .events-header, .settings-header');
     if (header) {
       // Keep keyboard focus and scrollIntoView targets below the header as fonts and widths change;
       // the header artwork also sizes its banner from these.
@@ -716,9 +724,29 @@ class KhmerCalendarApp {
   /* ==========================================================================
      PAGE 2: SETTINGS SCREEN
      ========================================================================== */
+  private navigateSettings(page: SettingsPage | null) {
+    const previous = this.settingsPage;
+    if (page === previous) return;
+    // Share the Back stack with dialogs so a picker always closes before its page.
+    const history = initializeModalHistory();
+    if (page) {
+      this.settingsScrollTop = document.getElementById('screen-container')!.scrollTop;
+      history?.show(this.settingsHistoryKey, () => this.navigateSettings(null));
+    } else {
+      history?.hide(this.settingsHistoryKey);
+    }
+    this.settingsPage = page;
+    this.render();
+    const container = document.getElementById('screen-container')!;
+    if (!page) container.scrollTop = this.settingsScrollTop;
+    const target = page ? '.settings-back' : `[data-settings-page="${previous}"]`;
+    container.querySelector<HTMLElement>(target)?.focus({ preventScroll: true });
+  }
+
   private renderSettingsScreen(container: HTMLElement) {
     this.cleanupSettings = renderSettings(container, this.settings, settings => {
       const scrollTop = container.scrollTop;
+      const focused = document.activeElement?.id;
       const previousToday = todayInZone(this.settings.todayTimeZone);
       if (settings.todayTimeZone !== this.settings.todayTimeZone && this.selectedDateStr === previousToday) {
         this.selectedDateStr = todayInZone(settings.todayTimeZone);
@@ -732,7 +760,8 @@ class KhmerCalendarApp {
       this.applySettings();
       this.render();
       document.getElementById('screen-container')!.scrollTop = scrollTop;
-    }, this.updater);
+      if (focused) document.getElementById(focused)?.focus({ preventScroll: true });
+    }, this.updater, this.settingsPage, page => this.navigateSettings(page));
   }
 
 }

@@ -1,6 +1,6 @@
 // Copyright (c) 2026 RSG-KH | Apache-2.0 License
 
-import { dateTimeInZone, isSupportedDate, TodayTimeZone } from '../domain/DateTime';
+import { dateTimeInZone, isSupportedDate, namedTimeZone, TodayTimeZone } from '../domain/DateTime';
 import { validRepeat, type EventRepeat } from '../domain/EventRepeat';
 import { defaultFontScale, type FontScale } from '../ui/Platform';
 import { DEFAULT_RISING_PLACE, validBirthplace, type BirthplaceSelection } from './Birthplaces';
@@ -22,7 +22,6 @@ export interface AppSettings {
   showLongerWeekdayNames: boolean;
   highlightWeekdayNames: boolean;
   showCopyButtons: boolean;
-  enableAstrologyAndZodiac: boolean;
   showWesternZodiac: boolean;
   useEmojiForWesternZodiac: boolean;
   pastFutureTime: string;
@@ -48,7 +47,6 @@ export const DEFAULT_SETTINGS: AppSettings = {
   showLongerWeekdayNames: true,
   highlightWeekdayNames: true,
   showCopyButtons: false,
-  enableAstrologyAndZodiac: true,
   showWesternZodiac: true,
   useEmojiForWesternZodiac: false,
   pastFutureTime: '12:00',
@@ -63,8 +61,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
 
 export function enabledAstrologyFeatures(settings: AppSettings): { western: boolean; ganzhi: boolean } {
   return {
-    western: settings.enableAstrologyAndZodiac && settings.showWesternZodiac,
-    ganzhi: settings.enableAstrologyAndZodiac && settings.showGanzhi
+    western: settings.showWesternZodiac,
+    ganzhi: settings.showGanzhi
   };
 }
 
@@ -76,6 +74,7 @@ export interface CustomEvent {
   notes?: string;
   remind?: boolean; // Preserve this legacy stored value when editing; reminders are unavailable.
   instant?: string;
+  sourceTimeZone?: string; // For instants that need a local TZID to export without losing precision.
   repeat?: EventRepeat;
 }
 
@@ -98,6 +97,11 @@ function validStoredEvent(value: unknown): value is CustomEvent {
   if (value.notes !== undefined && typeof value.notes !== 'string') return false;
   if (value.instant !== undefined && (typeof value.instant !== 'string' ||
       !Number.isFinite(Date.parse(value.instant)))) return false;
+  if (value.sourceTimeZone !== undefined) {
+    if (typeof value.sourceTimeZone !== 'string' || !value.sourceTimeZone) return false;
+    try { dateTimeInZone(new Date(0), value.sourceTimeZone); }
+    catch { return false; }
+  }
   if (value.repeat !== undefined) {
     const repeat = value.repeat;
     if (!isRecord(repeat) || typeof repeat.until !== 'string' || typeof repeat.timeZone !== 'string' ||
@@ -186,6 +190,12 @@ class StorageManager {
             Object.assign(settings, { [key]: parsed[key] });
           }
         }
+        // Upgrade the old combined switch to the two effective choices. The next
+        // save drops the obsolete key, so either feature can be enabled again.
+        if (parsed.enableAstrologyAndZodiac === false) {
+          settings.showWesternZodiac = false;
+          settings.showGanzhi = false;
+        }
         if (parsed.language === 'km' || parsed.language === 'en') settings.language = parsed.language;
         if (parsed.theme === 'system' || parsed.theme === 'light' || parsed.theme === 'dark') settings.theme = parsed.theme;
         if (typeof parsed.accent === 'string' && ['blue', 'lavender', 'rose', 'amber', 'lime'].includes(parsed.accent)) settings.accent = parsed.accent as AccentColor;
@@ -208,9 +218,8 @@ class StorageManager {
     }
   }
 
-  getCustomEvents(): CustomEvent[] {
+  getCustomEvents(zone = namedTimeZone(this.getSettings().todayTimeZone)): CustomEvent[] {
     try {
-      const zone = this.getSettings().todayTimeZone;
       return this.getStoredCustomEvents().filter(validStoredEvent).map(event => event.instant && !event.repeat
         ? { ...event, ...dateTimeInZone(new Date(event.instant), zone) }
         : event);
@@ -222,12 +231,35 @@ class StorageManager {
 
   private getStoredCustomEvents(): unknown[] {
     const raw = localStorage.getItem(LOCAL_EVENTS_KEY);
-    if (!raw) return [];
+    if (raw === null) return [];
     const events: unknown = JSON.parse(raw);
     if (!Array.isArray(events)) throw new TypeError('Saved events must be an array');
     // Keep unrecognized records on disk when other events are edited. An
     // unreadable collection must fail saving instead of overwriting user data.
     return events;
+  }
+
+  // An incomplete export must never look like a successful backup.
+  eventsForExport(): CustomEvent[] {
+    const records = this.getStoredCustomEvents();
+    if (!records.every(validStoredEvent)) throw new TypeError('Unreadable personal event');
+    return records;
+  }
+
+  // Read once per preview or confirmation. Keep unknown records and reserve
+  // their IDs too. A quota failure on the single write leaves the old list intact.
+  importCustomEvents(commit: boolean, select: (existing: CustomEvent[], ids: Set<string>) => CustomEvent[]): CustomEvent[] {
+    const records = this.getStoredCustomEvents();
+    const ids = new Set<string>();
+    for (const item of records) {
+      if (isRecord(item) && typeof item.id === 'string') ids.add(item.id);
+    }
+    const additions = select(records.filter(validStoredEvent), ids);
+    if (!additions.every(validStoredEvent)) throw new RangeError('Invalid personal event');
+    if (commit && additions.length) {
+      localStorage.setItem(LOCAL_EVENTS_KEY, JSON.stringify([...records, ...additions]));
+    }
+    return additions;
   }
 
   saveCustomEventSync(event: CustomEvent): void {

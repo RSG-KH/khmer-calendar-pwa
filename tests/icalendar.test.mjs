@@ -1,0 +1,280 @@
+// Copyright (c) 2026 RSG-KH | Apache-2.0 License
+
+import assert from 'node:assert/strict';
+import { test, after } from 'node:test';
+import { createServer } from 'vite';
+
+const server = await createServer({ server: { middlewareMode: true, ws: false }, appType: 'custom', optimizeDeps: { noDiscovery: true, include: [] } });
+after(() => server.close());
+const { readCalendar, readCalendars, writeCalendar, calendarId, CalendarLimitError, MAX_CALENDAR_BYTES, MAX_CALENDAR_EVENTS, MAX_TRANSFER_EVENTS } =
+  await server.ssrLoadModule('/src/data/ICalendar.ts');
+const zone = 'Asia/Phnom_Penh';
+const encode = value => new TextEncoder().encode(value);
+const decode = bytes => new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+const calendar = items => 'BEGIN:VCALENDAR\nVERSION:2.0\n' + items + 'END:VCALENDAR\n';
+const timed = (fields = '', start = 'DTSTART:20260131T091500', uid = 'one@example.org') =>
+  'BEGIN:VEVENT\nUID:' + uid + '\nSUMMARY:Meeting\n' + start + '\n' + fields + '\nEND:VEVENT\n';
+const read = items => readCalendar(encode(calendar(items)), zone);
+const uuid = '46d91f0b-1a9f-471b-a1f5-1f54f1d485de';
+const base = { id: uuid, title: 'Meeting ប្រជុំ', date: '2026-01-31', time: '09:15', instant: '2026-01-31T02:15:00.000Z' };
+const roundTrip = (item, display = zone) => {
+  const result = readCalendar(writeCalendar([item], zone), display);
+  assert.equal(result.skipped, 0);
+  assert.equal(result.warnings, 0);
+  assert.equal(result.events.length, 1);
+  return result.events[0];
+};
+
+test('UTF-8 lines fold at 75 bytes, escape text, and keep Khmer notes in one event', () => {
+  const item = { ...base, title: 'ក'.repeat(22) + '📆'.repeat(20),
+    notes: 'ក, milk; coffee: 1\\2\nRoom A\nEND:VEVENT\nBEGIN:VEVENT\nSUMMARY:Fake' + 'ក'.repeat(1850) };
+  const bytes = writeCalendar([item], zone);
+  const output = decode(bytes);
+  assert.match(output, /^BEGIN:VCALENDAR\r\nVERSION:2\.0\r\nPRODID:/);
+  assert.match(output, /END:VCALENDAR\r\n$/);
+  assert.match(output, /\r\n /);
+  assert.equal(output.split('\r\n').filter(line => line === 'BEGIN:VEVENT').length, 1);
+  assert.ok(output.replaceAll('\r\n ', '').includes('ក\\, milk\\; coffee: 1\\\\2\\nRoom A'));
+  for (const line of output.trimEnd().split('\r\n')) assert.ok(encode(line).length <= 75);
+  assert.deepEqual(roundTrip(item), item);
+  assert.equal(roundTrip({ ...base, notes: 'a\fb\u0001c\r\nd' }).notes, 'a\nb\ufffdc\nd');
+});
+
+test('unfold before decoding UTF-8 and parse quoted parameters, lowercase names and escaped delimiters', () => {
+  const value = '\uFEFFbegin:vcalendar\r\nversion:2.0\r\nbegin:vevent\r\nuid:external\r\n' +
+    'summary;LANGUAGE=km;ALTREP="cid:a;b":ជួប\\, គ្នា\r\n\tនៅផ្ទះ\r\n' +
+    'description:one\\Ntwo\\; 3\\\\n4:5\r\ndtstart;tzid="Asia/Phnom_Penh":20260101T070000\r\nend:vevent\r\nend:vcalendar\r\n';
+  const data = encode(value);
+  const split = data.indexOf(encode('ជ')[0], 5) + 1;
+  const bytes = Uint8Array.from([...data.slice(0, split), 13, 10, 32, ...data.slice(split)]);
+  const event = readCalendar(bytes, zone).events[0];
+  assert.equal(event.title, 'ជួប, គ្នានៅផ្ទះ');
+  assert.equal(event.notes, 'one\ntwo; 3\\n4:5');
+  assert.equal(event.instant, '2026-01-01T00:00:00.000Z');
+  assert.deepEqual(bytes.slice(split, split + 3), Uint8Array.of(13, 10, 32));
+});
+
+test('timed events retain their instant after a display-zone change, including the later DST fold', () => {
+  const result = read(timed('', 'DTSTART:20260131T234500Z') +
+    timed('', 'DTSTART;TZID=Europe/Paris:20260131T234500', 'paris') +
+    timed('', 'DTSTART;VALUE=DATE-TIME:20260131T234500', 'local'));
+  assert.deepEqual(result.events.map(event => [event.date, event.time, event.instant]), [
+    ['2026-02-01', '06:45', '2026-01-31T23:45:00.000Z'],
+    ['2026-02-01', '05:45', '2026-01-31T22:45:00.000Z'],
+    ['2026-01-31', '23:45', '2026-01-31T16:45:00.000Z']
+  ]);
+  assert.equal(roundTrip(base, 'America/New_York').date, '2026-01-30');
+  const fold = read(timed('X-KHMER-TZID:Europe/Brussels', 'DTSTART:20261025T013000Z')).events[0];
+  assert.equal(roundTrip(fold, 'Europe/Brussels').instant, '2026-10-25T01:30:00.000Z');
+  assert.equal(read(timed('X-KHMER-TZID:Europe/Brussels', 'DTSTART:20261025T003000Z')).skipped, 1);
+});
+
+test('one-offs with historical offsets or UTC year boundaries stay exportable after changing zones', () => {
+  for (const [source, start] of [['Europe/Paris', '18801220T090000'], ['Asia/Tokyo', '18000101T060000']]) {
+    const original = 'DTSTART;TZID=' + source + ':' + start;
+    const item = read(timed('', original)).events[0];
+    assert.equal(item.sourceTimeZone, source);
+    const exported = writeCalendar([base, item], 'America/New_York');
+    assert.ok(decode(exported).includes(original));
+    assert.deepEqual(readCalendar(exported, zone), { events: [base, item], skipped: 0, warnings: 0 });
+  }
+  assert.equal(read(timed('', 'DTSTART;TZID=Europe/Paris:20260101T090000')).events[0].sourceTimeZone, undefined);
+});
+
+test('Android UUIDs round-trip, other IDs get stable aliases and never re-export an email', () => {
+  assert.equal(calendarId(uuid), uuid);
+  for (const id of ['custom_abc123', 'legacy@other.org']) {
+    const alias = calendarId(id);
+    assert.match(alias, /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/);
+    assert.equal(roundTrip({ ...base, id }).id, alias);
+    assert.equal(roundTrip({ ...base, id, title: 'Changed' }).id, alias);
+    assert.ok(decode(writeCalendar([{ ...base, id }], zone)).includes('UID:' + alias + '@com.rsgkh.calendar'));
+  }
+  const item = read(timed()).events[0];
+  assert.equal(item.id, read(timed().replace('Meeting', 'Edited')).events[0].id);
+  assert.deepEqual(roundTrip(item), item);
+  assert.doesNotMatch(decode(writeCalendar([item], zone)), /one@example/);
+  const missing = timed().replace('UID:one@example.org\n', '');
+  assert.equal(read(missing).events[0].id, read(missing).events[0].id);
+  assert.equal(read(missing.replace('SUMMARY:', 'RRULE:FREQ=DAILY;COUNT=3\nSUMMARY:')).skipped, 1);
+});
+
+test('Android alarms and unavailable metadata are ignored with one warning per affected event', () => {
+  const alarm = 'BEGIN:VALARM\nACTION:DISPLAY\nTRIGGER:-PT15M\nDESCRIPTION:Alert\nEND:VALARM';
+  const result = read(timed(alarm) + timed('DTEND:20260201T120000\nLOCATION:Hall\nATTACH:ignored\n' + alarm) +
+    timed('DURATION:P1W') + timed());
+  assert.equal(result.events.length, 4);
+  assert.equal(result.warnings, 3);
+  assert.ok(result.events.every(e => !e.notes && !e.remind));
+  assert.doesNotMatch(decode(writeCalendar([{ ...base, remind: true }], zone)), /VALARM|TRIGGER/);
+});
+
+test('PWA date-only events stay on their civil date, including Feb 29 fallback years', () => {
+  const untimed = { id: uuid, title: 'Birthday', date: '2024-02-29',
+    repeat: { frequency: 'yearly', until: '2028-02-29', includeFebruary: true, timeZone: zone } };
+  const output = decode(writeCalendar([untimed], zone));
+  assert.match(output, /DTSTART;VALUE=DATE:20240229/);
+  assert.match(output, /RDATE;VALUE=DATE:20250228,20260228,20270228/);
+  assert.deepEqual(roundTrip(untimed, 'Pacific/Honolulu'), untimed);
+  const start = 'DTSTART;VALUE=DATE:20261231';
+  const input = read(timed('DTEND;VALUE=DATE:20270101', start) + timed('DTEND;VALUE=DATE:20270102', start));
+  assert.equal(input.events.length, 1);
+  assert.equal(input.events[0].date, '2026-12-31');
+  assert.equal(input.events[0].time, undefined);
+  assert.equal(input.skipped, 1);
+  assert.equal(input.warnings, 0);
+});
+
+test('COUNT includes the anchor, skips missing civil dates and preserves weekly intervals', () => {
+  const cases = [
+    ['DAILY;INTERVAL=8;COUNT=3', 'days', 8, '2026-02-16'],
+    ['WEEKLY;WKST=MO;BYDAY=SA;COUNT=3', 'weekly', undefined, '2026-02-14'],
+    ['WEEKLY;INTERVAL=2;COUNT=3', 'days', 14, '2026-02-28'],
+    ['MONTHLY;BYMONTHDAY=31;COUNT=3', 'monthly', undefined, '2026-05-31'],
+    ['YEARLY;BYMONTH=1;BYMONTHDAY=31;COUNT=3', 'yearly', undefined, '2028-01-31']
+  ];
+  for (const [pattern, frequency, interval, until] of cases) {
+    const item = read(timed('RRULE:FREQ=' + pattern)).events[0];
+    assert.deepEqual(item.repeat, { frequency, until, timeZone: zone, ...(interval ? { interval } : {}) });
+    assert.deepEqual(roundTrip(item, 'America/New_York'), item);
+  }
+  const leap = read(timed('RRULE:FREQ=YEARLY;COUNT=2', 'DTSTART:20960229T150000Z'));
+  assert.equal(leap.events[0].repeat.until, '2104-02-29');
+  const long = { ...base, repeat: { frequency: 'days', timeZone: zone, interval: Number.MAX_SAFE_INTEGER, until: '2028-01-31' } };
+  assert.deepEqual(roundTrip(long), long);
+});
+
+test('Android month-end extensions are accepted only with their exact additional appointments', () => {
+  const item = { ...base, id: uuid, repeat: { frequency: 'monthly', until: '2026-04-30', timeZone: zone,
+    includeThirty: true, includeFebruary: true } };
+  const output = decode(writeCalendar([item], zone));
+  assert.ok(output.includes('BEGIN:VTIMEZONE\r\nTZID:Asia/Phnom_Penh'));
+  assert.ok(output.includes('X-KHMER-INCLUDE-THIRTY:TRUE\r\nX-KHMER-INCLUDE-FEBRUARY:TRUE'));
+  assert.ok(output.includes('RDATE:20260228T021500Z,20260430T021500Z'));
+  assert.deepEqual(roundTrip(item), item);
+  assert.equal(readCalendar(encode(output.replace('20260228T021500Z', '20260227T021500Z')), zone).skipped, 1);
+});
+
+test('DST gaps skip a COUNT slot, including a second gap reached when extending the series', () => {
+  for (const [frequency, date, end] of [
+    ['WEEKLY', '20260322', '2026-04-12'], ['DAILY', '20260328', '2026-03-31'],
+    ['MONTHLY', '20260129', '2026-05-29'], ['YEARLY', '20250329', '2028-03-29']
+  ]) {
+    const start = 'DTSTART;TZID=Europe/Brussels:' + date + 'T023000';
+    const rule = 'RRULE:FREQ=' + frequency + ';COUNT=3';
+    const event = read(timed(rule + '\nRDATE:20260329T013000Z', start)).events[0];
+    assert.equal(event.repeat.until, end);
+    assert.deepEqual(roundTrip(event), event);
+    assert.equal(read(timed(rule, start)).skipped, 1);
+  }
+  const series = read(timed('RRULE:FREQ=WEEKLY;COUNT=53\nRDATE:20260329T013000Z,20270328T013000Z',
+    'DTSTART;TZID=Europe/Brussels:20260322T023000')).events[0];
+  assert.equal(series.repeat.until, '2027-04-04');
+  assert.match(decode(writeCalendar([series], zone)), /BEGIN:DAYLIGHT\r\nDTSTART:20260329T020000/);
+});
+
+test('historical PWA anchors and folded RDATEs round-trip across the full date range', async () => {
+  const { zonedEventInstant } = await server.ssrLoadModule('/src/domain/DateTime.ts');
+  const date = '1800-01-31';
+  const item = { ...base, date, instant: zonedEventInstant(date, base.time, zone),
+    repeat: { frequency: 'monthly', timeZone: zone, until: '2200-12-31', includeThirty: true, includeFebruary: true } };
+  assert.deepEqual(roundTrip(item), item);
+  assert.equal(decode(writeCalendar([item], zone)).match(/\r\nRDATE:/g).length, 41);
+});
+
+test('month-end validation stops at the first missing date in a 401-year rule', async t => {
+  const { CalendarZone } = await server.ssrLoadModule('/src/data/ICalendarTime.ts');
+  const calls = t.mock.method(CalendarZone.prototype, 'instant');
+  const rule = 'RRULE:FREQ=MONTHLY;UNTIL=22001231T010000Z\nX-KHMER-INCLUDE-FEBRUARY:TRUE\nX-KHMER-INCLUDE-THIRTY:TRUE';
+  const start = 'DTSTART;TZID=America/New_York:18000131T023000';
+  const result = read(timed(rule, start) + timed(rule + '\nRDATE:18000331T022000Z', start));
+  assert.deepEqual(result, { events: [], skipped: 2, warnings: 0 });
+  assert.ok(calls.mock.callCount() < 15);
+});
+
+test('a later-fold series replaces only its ambiguous first occurrence', () => {
+  const event = { ...base, date: '2026-10-25', time: '02:30', instant: '2026-10-25T01:30:00.000Z',
+    repeat: { frequency: 'weekly', until: '2026-11-25', timeZone: 'Europe/Brussels' } };
+  const output = decode(writeCalendar([event], zone));
+  assert.match(output, /X-KHMER-OFFSET-SECONDS:3600\r\nEXDATE:20261025T003000Z\r\nRDATE:20261025T013000Z/);
+  assert.deepEqual(roundTrip(event), event);
+  assert.equal(readCalendar(encode(output.replace('EXDATE:20261025T003000Z\r\n', '')), zone).skipped, 1);
+});
+
+test('UTC UNTIL resolves in the original zone and respects a one-second cutoff', () => {
+  for (const [until, end] of [['20260202T225959Z', '2026-02-02'], ['20260202T230000Z', '2026-02-03'], ['20260203', '2026-02-03']]) {
+    const series = read(timed('RRULE:FREQ=DAILY;UNTIL=' + until, 'DTSTART;TZID=Asia/Phnom_Penh:20260131T060000'));
+    assert.equal(series.events[0].repeat.until, end);
+  }
+  assert.equal(read(timed('RRULE:FREQ=DAILY;COUNT=1', 'DTSTART:22001231T190000Z')).skipped, 1);
+  const early = count => readCalendar(encode(calendar(timed('RRULE:FREQ=DAILY;COUNT=' + count,
+    'DTSTART;TZID=Asia/Tokyo:18000101T010000'))), 'Pacific/Honolulu');
+  assert.equal(early(1).skipped, 1);
+  assert.equal(early(2).events.length, 1);
+  const late = readCalendar(encode(calendar(timed('RRULE:FREQ=DAILY;UNTIL=22010101T013000Z',
+    'DTSTART;TZID=America/New_York:22001231T203000'))), 'America/New_York');
+  assert.equal(late.events[0].repeat.until, '2200-12-31');
+});
+
+test('detached cancellations and overrides exclude the whole affected UID in either order', () => {
+  const master = timed('RRULE:FREQ=WEEKLY;COUNT=4');
+  const other = timed('', 'DTSTART:20260102T040000Z', 'other');
+  for (const change of ['RECURRENCE-ID:20260207T091500', 'STATUS:CANCELLED', 'DESCRIPTION:' + 'a'.repeat(9000) + '\nRECURRENCE-ID:20260207T091500']) {
+    for (const records of [master + timed(change), timed(change) + master]) {
+      const result = read(records + other);
+      assert.equal(result.skipped, 2);
+      assert.deepEqual(result.events, read(other).events);
+    }
+  }
+  assert.equal(read('METHOD:CANCEL\n' + master + other).skipped, 2);
+});
+
+test('archive cancellation and override UIDs exclude the master even across files and in either order', () => {
+  const part = value => encode(calendar(value));
+  const master = part(timed('RRULE:FREQ=WEEKLY;COUNT=4\nLOCATION:Hall'));
+  const other = timed('', 'DTSTART:20260102T040000Z', 'other');
+  for (const change of [timed('RECURRENCE-ID:20260207T091500'), timed('STATUS:CANCELLED'),
+    'METHOD:CANCEL\nBEGIN:VEVENT\nUID:one@example.org\nEND:VEVENT\n']) {
+    const detached = part(change);
+    for (const parts of [[master, detached], [detached, master]]) {
+      assert.deepEqual(readCalendars([...parts, part(other)], zone), { ...read(other), skipped: 2 });
+    }
+  }
+});
+
+test('archive limits count skipped entries per file and in aggregate', () => {
+  const entries = n => encode(calendar('BEGIN:VEVENT\nEND:VEVENT\n'.repeat(n)));
+  const parts = Array(MAX_TRANSFER_EVENTS / MAX_CALENDAR_EVENTS).fill(entries(MAX_CALENDAR_EVENTS));
+  assert.equal(readCalendars(parts, zone).skipped, 24_000);
+  assert.throws(() => readCalendars([...parts, entries(1)], zone), CalendarLimitError);
+  assert.throws(() => readCalendars([entries(1), entries(MAX_CALENDAR_EVENTS + 1)], zone), CalendarLimitError);
+});
+
+test('skip unsupported recurrence shapes, unknown zones and invalid fields without losing neighbors', () => {
+  const invalid = ['FREQ=DAILY', 'FREQ=DAILY;COUNT=0', 'FREQ=DAILY;COUNT=2147483647', 'FREQ=DAILY;COUNT=1;UNTIL=20280101',
+    'FREQ=DAILY;INTERVAL=0;COUNT=1', 'FREQ=WEEKLY;BYDAY=SA,SU;COUNT=3', 'FREQ=WEEKLY;BYDAY=FR;COUNT=3',
+    'FREQ=YEARLY;BYMONTHDAY=31;COUNT=3', 'FREQ=MONTHLY;INTERVAL=2;COUNT=5', 'FREQ=DAILY;UNTIL=22010101',
+    'FREQ=DAILY;COUNT=2;COUNT=5', 'FREQ=DAILY;COUNT=4\nEXDATE:20260201T091500'].map(r => timed('RRULE:' + r));
+  for (const field of ['DURATION:-PT1H', 'DURATION:P0W', 'DTEND:20260131T091400', 'DESCRIPTION:' + 'x'.repeat(2001),
+    'SUMMARY:duplicate', 'EXDATE:20260131T091500', 'RDATE:20260131T091500', 'invalid', 'BEGIN:UNKNOWN\nEND:UNKNOWN']) invalid.push(timed(field));
+  for (const value of ['TZID=NoWhere/City:20260101T100000', 'TZID=Europe/Paris:20260101T100000Z',
+    'TZID=Europe/Brussels:20260329T023000', 'VALUE=DATE-TIME:20260230T150000', 'VALUE=DATE-TIME:20260202T150001']) {
+    invalid.push(timed('', 'DTSTART;' + value));
+  }
+  const result = read(timed() + invalid.join('') + timed('', 'DTSTART:20270101T000000Z', 'another'));
+  assert.equal(result.skipped, invalid.length);
+  assert.equal(result.events.length, 2);
+});
+
+test('reject malformed calendars, invalid UTF-8 and oversized imports and exports', () => {
+  for (const source of ['', timed(), calendar(timed()) + calendar(timed()), calendar(timed()).replace('2.0', '1.0'),
+    calendar(timed()).replace('END:VEVENT', 'END:VTODO'), calendar(timed()).replace('END:VCALENDAR', '')]) {
+    assert.throws(() => readCalendar(encode(source), zone));
+  }
+  assert.throws(() => readCalendar(Uint8Array.of(0xc0, 0xaf), zone));
+  assert.throws(() => readCalendar(new Uint8Array(MAX_CALENDAR_BYTES + 1), zone), CalendarLimitError);
+  assert.throws(() => read('BEGIN:VEVENT\nEND:VEVENT\n'.repeat(MAX_CALENDAR_EVENTS + 1)), CalendarLimitError);
+  assert.throws(() => writeCalendar(Array(MAX_CALENDAR_EVENTS + 1).fill(base), zone), CalendarLimitError);
+  assert.throws(() => writeCalendar(Array(900).fill({ ...base, notes: 'ក'.repeat(2000) }), zone), CalendarLimitError);
+  assert.throws(() => writeCalendar([base, { ...base, notes: 'x'.repeat(2001) }], zone), RangeError);
+});

@@ -143,6 +143,9 @@ test('both popup tables reuse updated time/place results and language/emoji choi
     parent.setTime('08:35');
     const table = html => html.match(/<table[\s\S]*?<\/table>/)?.[0];
     const before = parent.overlay.innerHTML;
+    const pillarsTitle = khmer ? 'សសរទាំង៤ (四柱)' : 'Four Pillars (四柱)';
+    assert.ok(before.includes(`aria-label="${khmer ? 'ម៉ោង និងទីតាំង' : 'Time and location'}"`));
+    assert.ok(before.includes(`aria-label="${pillarsTitle}"`));
     for (const kind of ['big3', 'ganzhi']) {
       const trigger = parent.overlay.querySelector(`[data-astrology="${kind}"]`);
       fire(trigger, 'click', { detail: 0 });
@@ -153,6 +156,11 @@ test('both popup tables reuse updated time/place results and language/emoji choi
       assert.equal(table(child.innerHTML), table(expected));
       assert.equal((child.innerHTML.match(/class="astrology-sign-detail"/g) ?? []).length, kind === 'big3' ? 3 : 0);
       if (kind === 'big3') assert.match(child.innerHTML, /♎️ Libra \(Air · Venus\)/);
+      else {
+        assert.ok(child.innerHTML.includes(`<h2 class="astrology-details-title">${pillarsTitle}</h2>`));
+        assert.ok(table(child.innerHTML).includes(`aria-label="${pillarsTitle}"`));
+        assert.match(table(child.innerHTML), /☯️<\/span><span>四柱<\/span>/);
+      }
       assert.match(child.innerHTML, khmer ? /សួរ AI/ : /Ask AI/);
       assert.match(child.innerHTML, khmer
         ? /គណនាដោយ Khmer Calendar Engine កំណែ 0\.6\.0/
@@ -208,7 +216,7 @@ test('repeated open/close and parent replacement release child overlays and view
   }
 });
 
-test('astrology AI queries format Ganzhi and Big 3 with date, time, and structured list items', () => {
+test('astrology AI queries format Four Pillars and Big 3 with date, time, and structured list items', () => {
   const ganzhi = ganzhiColumns(2026, 9, 29, 20);
   const western = [
     { key: 'sun', sign: { englishName: 'Libra' } },
@@ -225,7 +233,7 @@ test('astrology AI queries format Ganzhi and Big 3 with date, time, and structur
     date: { year: 2026, month: 9, day: 29 },
     time: '20:58'
   });
-  const expectedGanzhiEn = 'Please explain the traditional astrological meanings of the Chinese Ganzhi (干支) for September 29, 2026, at 20:58:\n'
+  const expectedGanzhiEn = 'Please explain the traditional astrological meanings of the Four Pillars (四柱) for September 29, 2026, at 20:58:\n'
     + '- Year: 丙午 Horse (Clash: Rat);\n'
     + '- Month: 丁酉 Rooster (Clash: Rabbit);\n'
     + '- Day: 丙午 Horse (Clash: Rat);\n'
@@ -241,7 +249,7 @@ test('astrology AI queries format Ganzhi and Big 3 with date, time, and structur
     date: { year: 2026, month: 9, day: 29 },
     time: '20:58'
   });
-  const expectedGanzhiKm = 'ចូរពន្យល់អត្ថន័យតាមហោរាសាស្ត្រចិន(干支) ដែលត្រូវនឹងថ្ងៃទី ២៩ ខែកញ្ញា ឆ្នាំ ២០២៦ ម៉ោង ២០ និង ៥៨ នាទី៖\n'
+  const expectedGanzhiKm = 'ចូរពន្យល់អត្ថន័យនៃសសរទាំង៤ (四柱) តាមហោរាសាស្ត្រចិន ដែលត្រូវនឹងថ្ងៃទី ២៩ ខែកញ្ញា ឆ្នាំ ២០២៦ ម៉ោង ២០ និង ៥៨ នាទី៖\n'
     + '- ឆ្នាំ៖ 丙午 មមី (ឆុង៖ ជូត)\n'
     + '- ខែ៖ 丁酉 រកា (ឆុង៖ ថោះ)\n'
     + '- ថ្ងៃ៖ 丙午 មមី (ឆុង៖ ជូត)\n'

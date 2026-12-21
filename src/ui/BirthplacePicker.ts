@@ -27,7 +27,7 @@ interface SearchStep {
 const chipDeleteIcon = '<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4 4l8 8M12 4l-8 8" /></svg>';
 
 export function timeAndLocationTitle(khmer: boolean): string {
-  return khmer ? 'ម៉ោង និងទីកន្លែងសម្រាប់ Big 3 និង 干支' : 'Time and location for Big 3 & Ganzhi';
+  return L.text('location.title', khmer);
 }
 
 export class TimeAndLocationModal {

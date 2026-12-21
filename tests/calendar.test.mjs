@@ -191,7 +191,7 @@ test('legacy events and preferences remain readable', () => {
   assert.equal(Storage.getSettings().highlightWeekdayNames, true);
   assert.equal(Storage.getSettings().showObservances, true);
   assert.equal(Storage.getSettings().showGanzhi, true);
-  assert.equal(Storage.getSettings().enableAstrologyAndZodiac, true);
+  assert.equal(Storage.getSettings().showWesternZodiac, true);
   assert.equal(Storage.getSettings().useEmojiForGanzhiAnimals, false);
   assert.equal(Storage.getCustomEvents()[0].date, '2026-09-13');
   values.clear();
@@ -200,7 +200,7 @@ test('legacy events and preferences remain readable', () => {
 test('astrology defaults use noon and Sangkat Voat Phnum, while legacy Rising places migrate', () => {
   values.clear();
   const fresh = Storage.getSettings();
-  assert.equal(fresh.enableAstrologyAndZodiac, true);
+  assert.equal(fresh.showWesternZodiac && fresh.showGanzhi, true);
   assert.equal(fresh.pastFutureTime, '12:00');
   assert.equal(fresh.risingPlace.source, 'CambodiaDivisions');
   assert.equal(fresh.risingPlace.divisionId, '018ae4a2-6397-49c9-8e5d-f5e0adabff2b');
@@ -214,17 +214,34 @@ test('astrology defaults use noon and Sangkat Voat Phnum, while legacy Rising pl
   Storage.saveBirthplace(legacyPlace);
   localStorage.setItem('khmer_calendar_settings', JSON.stringify({ language: 'en', pastFutureTime: '25:61' }));
   const migrated = Storage.getSettings();
-  assert.equal(migrated.enableAstrologyAndZodiac, true);
+  assert.equal(migrated.showWesternZodiac && migrated.showGanzhi, true);
   assert.equal(migrated.pastFutureTime, '12:00');
   assert.deepEqual(migrated.risingPlace, legacyPlace);
 
   Storage.saveSettings({ ...migrated, pastFutureTime: '06:15', risingPlace: fresh.risingPlace });
   assert.equal(Storage.getSettings().pastFutureTime, '06:15');
   assert.deepEqual(Storage.getSettings().risingPlace, fresh.risingPlace);
-  Storage.saveSettings({ ...Storage.getSettings(), enableAstrologyAndZodiac: false });
-  assert.equal(Storage.getSettings().enableAstrologyAndZodiac, false);
+  values.clear();
+});
+
+test('all eight legacy switch combinations preserve visibility and allow either feature to be enabled independently', () => {
+  const key = 'khmer_calendar_settings';
+  for (const master of [false, true]) for (const western of [false, true]) for (const pillars of [false, true]) {
+    const saved = { enableAstrologyAndZodiac: master, showWesternZodiac: western, showGanzhi: pillars,
+      useEmojiForWesternZodiac: true, useEmojiForGanzhiAnimals: true, pastFutureTime: '07:25' };
+    localStorage.setItem(key, JSON.stringify(saved));
+    const settings = Storage.getSettings();
+    assert.deepEqual([settings.showWesternZodiac, settings.showGanzhi], [master && western, master && pillars]);
+    assert.ok(settings.useEmojiForWesternZodiac && settings.useEmojiForGanzhiAnimals);
+    assert.equal(settings.pastFutureTime, '07:25');
+    assert.equal(localStorage.getItem(key), JSON.stringify(saved), 'reading does not rewrite existing settings');
+    Storage.saveSettings({ ...settings, showGanzhi: !settings.showGanzhi });
+    assert.equal('enableAstrologyAndZodiac' in JSON.parse(localStorage.getItem(key)), false);
+    assert.equal(Storage.getSettings().showGanzhi, !settings.showGanzhi);
+    assert.equal(Storage.getSettings().showWesternZodiac, settings.showWesternZodiac);
+  }
   localStorage.setItem('khmer_calendar_settings', JSON.stringify({ enableAstrologyAndZodiac: 'false' }));
-  assert.equal(Storage.getSettings().enableAstrologyAndZodiac, true);
+  assert.equal(Storage.getSettings().showWesternZodiac && Storage.getSettings().showGanzhi, true);
   values.clear();
 });
 

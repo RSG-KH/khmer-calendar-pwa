@@ -33,6 +33,7 @@ function fixture(settings) {
       if (label !== undefined) nodes.set('#rising-place-value', Object.assign(new Element(), { textContent: label }));
     },
     querySelector(selector) {
+      if (selector === '.settings-content') return container;
       if (selector === '#rising-place-value') return nodes.get(selector) ?? null;
       if (!nodes.has(selector)) nodes.set(selector, new Element());
       return nodes.get(selector);
@@ -42,7 +43,7 @@ function fixture(settings) {
   let writes = 0;
   const cleanup = renderSettings(container, settings, () => writes++, {
     subscribe(callback) { callback('idle'); return () => {}; }, check() {}
-  });
+  }, 'astrology', () => {});
   return { cleanup, label: nodes.get('#rising-place-value'), get writes() { return writes; } };
 }
 
@@ -80,13 +81,13 @@ test('custom/global locations and hidden astrology rows do not load the Cambodia
   for (const patch of [
     { risingPlace: { ...DEFAULT_SETTINGS.risingPlace, source: 'manual', label: 'My Cambodian home' } },
     { risingPlace: { source: 'GeoNamesAdmin', label: 'Arrondissement de Mons', countryCode: 'BE' } },
-    { enableAstrologyAndZodiac: false },
+    { showWesternZodiac: false, showGanzhi: false },
     { showWesternZodiac: false }
   ]) {
     const settings = { ...DEFAULT_SETTINGS, ...patch };
     const view = fixture(settings);
     if (view.label) assert.equal(view.label.textContent, settings.risingPlace.label);
-    else assert.ok(!settings.enableAstrologyAndZodiac || !settings.showWesternZodiac);
+    else assert.ok(!settings.showWesternZodiac);
     view.cleanup();
   }
   assert.equal(fetch.mock.callCount(), 0);

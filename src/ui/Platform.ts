@@ -55,6 +55,10 @@ export function fontScaleOptions(): FontScale[] {
 // Keep the native iOS/iPadOS picker. Android and desktop popups can use AM/PM
 // despite the app's 24-hour label, so use our explicit hour/minute controls there.
 export function prefersNativeTimePicker(client: ClientPlatform = navigator): boolean {
+  return isIOS(client);
+}
+
+export function isIOS(client: ClientPlatform = navigator): boolean {
   const agent = client.userAgent ?? '';
   const platform = client.userAgentData?.platform || client.platform || '';
   return /iPhone|iPad|iPod/i.test(agent)

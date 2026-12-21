@@ -189,7 +189,9 @@ export function exportEvents(settings: AppSettings): { file: File; exceedsYearLi
 
 export function shareEventFile(event: CalendarEvent, series: boolean, settings: AppSettings): File {
   if (event.kind !== 'CUSTOM') throw new TypeError('Only personal events can be shared');
-  const source = savedEvents().find(item => item.id === (event.seriesId || event.id));
+  let source: CustomEvent | undefined;
+  try { source = Storage.eventForSharing(event.seriesId || event.id); }
+  catch { throw new TransferStorageError(); }
   const zone = namedTimeZone(settings.todayTimeZone);
   if (!source || source.title !== event.titleEn || (source.notes || '') !== (event.notes || '') ||
       source.repeat?.frequency !== event.repeat?.frequency || source.repeat?.until !== event.repeat?.until) {

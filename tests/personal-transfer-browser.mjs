@@ -1,7 +1,7 @@
 // Start the PWA locally, then run node tests/personal-transfer-browser.mjs [URL].
 // Optional TRANSFER_SCREENSHOTS directory and ANDROID_QA_ICS (two synthetic timed events).
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, readdir, realpath, rm, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -56,8 +56,11 @@ async function check(language, dir) {
     }
     async function download(pattern) {
       for (let i = 0; i < 100; i++) {
-        const file = (await readdir(dir)).find(name => pattern.test(name));
-        if (file) return path.join(dir, file);
+        const files = await readdir(dir);
+        const file = files.find(name => pattern.test(name));
+        // Chrome may reserve the final name with an empty file while downloading.
+        if (file && !files.some(name => name.endsWith('.crdownload')) &&
+            (await stat(path.join(dir, file))).size > 0) return path.join(dir, file);
         await delay(50);
       }
       assert.fail('Missing download ' + pattern);
@@ -93,6 +96,8 @@ async function check(language, dir) {
     const text = await readFile(backup, 'utf8');
     assert.equal(text.match(/BEGIN:VEVENT/g)?.length, 2);
     assert.match(text, /DESCRIPTION:Bring flowers/);
+    assert.ok(text.includes('DTSTART:' + year + '0908T090000'));
+    assert.equal((await events()).find(e => e.title === 'Family day').time, undefined);
     assert.match(text, /SUMMARY:ប្រជុំ/);
     assert.doesNotMatch(text, /VALARM|Unsupported/);
     await capture('exported');
@@ -132,6 +137,7 @@ async function check(language, dir) {
       return data;
     }
     const single = await readShare();
+    assert.ok(single.includes('DTSTART:' + year + '0908T090000'));
     assert.match(single, /DESCRIPTION:Bring flowers/);
     assert.doesNotMatch(single, /ប្រជុំ/);
     await click('.btn-ev-close');

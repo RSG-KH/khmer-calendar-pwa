@@ -1,4 +1,5 @@
 export type TodayTimeZone = 'local' | 'cambodia';
+export const DEFAULT_EVENT_TIME = '09:00';
 
 export function localOffsetLabel(now = new Date()): string {
   return offsetLabel(-now.getTimezoneOffset());

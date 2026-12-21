@@ -383,6 +383,10 @@
     "km": "សៅរ៍",
     "en": "Sat"
   },
+  "event.all_day": {
+    "km": "ពេញមួយថ្ងៃ",
+    "en": "All day"
+  },
   "event.holy_day": {
     "km": "ថ្ងៃសីល",
     "en": "Buddhist Holy Day"

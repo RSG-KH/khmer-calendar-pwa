@@ -7,11 +7,15 @@ const options = (count: number): string[][] => Array.from({ length: count }, (_,
 
 let nextTimeFieldId = 0;
 
-export function setupTimeField(container: HTMLElement, input: HTMLInputElement, khmer: boolean): () => void {
+// A required field starts at its default and cannot be cleared. Other pickers
+// (e.g. optional astrology times) still offer an empty value.
+export function setupTimeField(container: HTMLElement, input: HTMLInputElement, khmer: boolean, defaultTime?: string): () => void {
   const fieldId = `time-field-${++nextTimeFieldId}`;
   const hourId = `${fieldId}-hour`;
   const minuteId = `${fieldId}-minute`;
-  let [hour, minute] = /^([01]\d|2[0-3]):[0-5]\d$/.test(input.value) ? input.value.split(':') : ['', ''];
+  const choices = (count: number) => defaultTime ? options(count) : [['', '—'], ...options(count)];
+  let [hour, minute] = /^([01]\d|2[0-3]):[0-5]\d$/.test(input.value)
+    ? input.value.split(':') : defaultTime?.split(':') ?? ['', ''];
   let closePickers: (() => void) | undefined;
   const render = () => {
     closePickers?.();
@@ -19,12 +23,12 @@ export function setupTimeField(container: HTMLElement, input: HTMLInputElement, 
     container.innerHTML = `
       <div class="time-field-part">
         <span class="time-field-label" id="${hourId}-label">${khmer ? 'ម៉ោង' : 'Hour'}</span>
-        ${settingsPicker(hourId, hour, [['', '—'], ...options(24)], false)}
+        ${settingsPicker(hourId, hour, choices(24), false)}
       </div>
       <span class="time-field-separator" aria-hidden="true">:</span>
       <div class="time-field-part">
         <span class="time-field-label" id="${minuteId}-label">${khmer ? 'នាទី' : 'Minute'}</span>
-        ${settingsPicker(minuteId, minute, [['', '—'], ...options(60)], false)}
+        ${settingsPicker(minuteId, minute, choices(60), false)}
       </div>`;
     closePickers = setupSettingsPickers(container, (id, value) => {
       if (!value) {

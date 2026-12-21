@@ -71,6 +71,26 @@ test('sharing asks before including notes and sends only the selected event', as
   assert.doesNotMatch(content, /Unrelated/);
 });
 
+test('one damaged record does not prevent sharing a different personal event', async () => {
+  const ui = fixture([null, { id: 'broken', title: 'Unrelated', date: 'invalid' }, base]);
+  ui.open(base);
+  assert.ok(ui.sheet.querySelector('#share-event'));
+  ui.sheet.querySelector('#share-event').click();
+  assert.equal(ui.shared.length, 1);
+  const file = await ui.shared[0].text();
+  assert.match(file, /SUMMARY:Meeting <img>/);
+  assert.doesNotMatch(file, /Unrelated/);
+});
+
+test('a damaged or ambiguous selected event cannot be shared', () => {
+  for (const events of [[{ ...base, date: 'invalid' }], [base, { ...base, title: 'Other' }]]) {
+    const ui = fixture(events);
+    ui.open(base);
+    assert.equal(ui.shared.length, 0);
+    assert.doesNotMatch(ui.sheet.innerHTML, /id="share-event"|Private note/);
+  }
+});
+
 test('a stale event cannot expose another tab’s new notes', () => {
   const ui = fixture([{ ...base, notes: 'Changed after opening' }]);
   ui.open(base);
@@ -87,7 +107,8 @@ test('share occurrence and share series use different dates and recurrence rules
     assert.equal(ui.shared.length, 0);
     ui.sheet.querySelector('#share-' + action).click();
     const content = await ui.shared[0].text();
-    assert.ok(content.includes('DTSTART;VALUE=DATE:' + date));
+    assert.ok(content.includes((action === 'series' ? 'DTSTART;TZID=Asia/Phnom_Penh:' : 'DTSTART:') + date + 'T090000'));
+    assert.doesNotMatch(content, /DTSTART;VALUE=DATE:/);
     assert.equal(content.includes('RRULE:FREQ=WEEKLY'), action === 'series');
   }
 });

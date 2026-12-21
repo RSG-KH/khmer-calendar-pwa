@@ -1,6 +1,8 @@
 // Copyright (c) 2026 RSG-KH | Apache-2.0 License
 
-import { dateTimeInZone, isSupportedDate, namedTimeZone } from '../domain/DateTime';
+import { md5 } from '@noble/hashes/legacy.js';
+import { bytesToHex } from '@noble/hashes/utils.js';
+import { DEFAULT_EVENT_TIME, dateTimeInZone, isSupportedDate, namedTimeZone, zonedEventInstant } from '../domain/DateTime';
 import { repeatDates, validRepeat } from '../domain/EventRepeat';
 import type { CustomEvent } from './Storage';
 import { type CalendarField, one, readRule, writeRule } from './ICalendarRecurrence';
@@ -22,21 +24,34 @@ const encoder = new TextEncoder();
 const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 type ZoneLookup = ReturnType<typeof calendarZones>;
 
-// Foreign UIDs can contain email addresses or unsafe DOM identifiers. Use a
-// deterministic, opaque local key so edits in a reimport still match by UID.
-function stableId(key: string) {
+function formatUuid(hex: string) {
+  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-');
+}
+
+// Match Android's UUID.nameUUIDFromBytes for foreign UIDs. Java hashes the
+// UTF-8 bytes directly with no namespace prefix. This is only an event ID.
+function importedId(uid: string) {
+  const own = uid.endsWith(uidSuffix) && uid.slice(0, -uidSuffix.length);
+  if (own && uuid.test(own)) return own;
+  const bytes = md5(encoder.encode('uid:' + uid));
+  bytes[6] = (bytes[6] & 0x0f) | 0x30; // UUID version 3
+  bytes[8] = (bytes[8] & 0x3f) | 0x80; // RFC 4122 variant
+  return formatUuid(bytesToHex(bytes));
+}
+
+// Preserve the PWA's existing aliases for local IDs and events without a UID.
+function pwaId(key: string) {
   const words = [0x811c9dc5, 0x9e3779b9, 0x85ebca6b, 0xc2b2ae35];
   for (const byte of encoder.encode(key)) {
     for (let i = 0; i < words.length; i++) words[i] = Math.imul(words[i] ^ byte, 0x01000193 + i * 6);
   }
-  const hex = words.map(word => (word >>> 0).toString(16).padStart(8, '0')).join('');
-  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-');
+  return formatUuid(words.map(word => (word >>> 0).toString(16).padStart(8, '0')).join(''));
 }
 
 // Android preserves UUIDs in this namespace. Legacy PWA IDs need a stable
 // alias so an edited event still has the same UID after a round trip.
 export function calendarId(id: string) {
-  return uuid.test(id) ? id : stableId('custom:' + id);
+  return uuid.test(id) ? id : pwaId('custom:' + id);
 }
 
 function unescape(value: string) {
@@ -114,7 +129,7 @@ function visibleSeries(event: CustomEvent, zone: CalendarZone, display: Calendar
   return dates.some(d => isSupportedDate(dateTimeInZone(new Date(zone.instant(d, event.time!, true)), display.name).date));
 }
 
-function parseEvent(fields: CalendarField[], display: CalendarZone, zones: ZoneLookup) {
+function parseEvent(fields: CalendarField[], display: CalendarZone, zones: ZoneLookup, alarm: boolean) {
   const summary = one(fields, 'SUMMARY');
   const start = one(fields, 'DTSTART');
   check(summary && start && !one(fields, 'EXRULE'));
@@ -159,6 +174,14 @@ function parseEvent(fields: CalendarField[], display: CalendarZone, zones: ZoneL
   }
   const repeat = readRule(fields, event, zone);
   if (repeat) event.repeat = repeat;
+  // Validate the timed rule before restoring an all-day event. An edited
+  // start, duration or alarm takes precedence over a stale compatibility hint.
+  if (event.time === '09:00' && uid?.endsWith(uidSuffix) && !alarm &&
+      one(fields, 'X-KHMER-ALL-DAY')?.value === compactDate(event.date) &&
+      !one(fields, 'DTEND') && !one(fields, 'DURATION')) {
+    delete event.time;
+    delete event.instant;
+  }
   const rounded = one(fields, 'X-KHMER-PWA-ROUNDED-ANCHOR');
   if (rounded) {
     check(rounded.value === 'TRUE' && repeat && event.instant && Date.parse(event.instant) % 60_000 !== 0);
@@ -174,8 +197,7 @@ function parseEvent(fields: CalendarField[], display: CalendarZone, zones: ZoneL
       if (!canWriteUtc(Date.parse(event.instant))) event.sourceTimeZone = zone.name;
     }
   }
-  const own = uid?.endsWith(uidSuffix) && uid.slice(0, -uidSuffix.length);
-  event.id = own && uuid.test(own) ? own : stableId(uid ? 'uid:' + uid : JSON.stringify([title, notes, event.instant ?? event.date]));
+  event.id = uid ? importedId(uid) : pwaId(JSON.stringify([title, notes, event.instant ?? event.date]));
   return event;
 }
 
@@ -235,7 +257,7 @@ function readPart(bytes: Uint8Array, zones: ZoneLookup, display: CalendarZone, e
             for (const uid of uids) excluded.add(uid);
           } else if (!invalid) {
             try {
-              const event = parseEvent(fields, display, zones);
+              const event = parseEvent(fields, display, zones, alarm);
               const warning = alarm || fields.some(f => lost.has(f.name) ||
                 (event.time && (f.name === 'DTEND' || f.name === 'DURATION')));
               candidates.push({ event, uid: uids[0], warning });
@@ -335,13 +357,24 @@ export function writeCalendar(events: readonly CustomEvent[], defaultZone: strin
   const entries = events.map(event => {
     check(event.id && event.title.trim() && event.title.length <= 120 && (event.notes?.length ?? 0) <= 2000 && isSupportedDate(event.date));
     check(!event.repeat || validRepeat(event.date, event.repeat));
-    let zone = zones(namedTimeZone(event.repeat?.timeZone ?? defaultZone));
-    const date = compactDate(event.date);
+    // Older Android readers skip VALUE=DATE. Give only the file a start
+    // time. A floating one-off means 09:00 on the recipient's calendar.
     if (!event.time) {
       check(!event.instant);
-      return { event, zone, start: ';VALUE=DATE:' + date };
+      // Some zones skipped an entire date. Keep the date in the file even
+      // when the compatibility start cannot exist in the selected zone.
+      const localStart = zonedEventInstant(event.date, DEFAULT_EVENT_TIME, defaultZone);
+      const zone = zones(localStart ? defaultZone : 'UTC');
+      if (!event.repeat) {
+        return { event, zone,
+          start: ':' + compactDate(event.date) + 'T' + DEFAULT_EVENT_TIME.replace(':', '') + '00' + (localStart ? '' : 'Z') };
+      }
+      // Repeats need a named zone for the UTC UNTIL and month-end RDATEs.
+      event = { ...event, time: DEFAULT_EVENT_TIME, repeat: { ...event.repeat, timeZone: zone.name } };
     }
-    let instant = event.instant ? Date.parse(event.instant) : zone.instant(event.date, event.time);
+    let zone = zones(namedTimeZone(event.repeat?.timeZone ?? defaultZone));
+    const time = event.time!;
+    let instant = event.instant ? Date.parse(event.instant) : zone.instant(event.date, time);
     check(Number.isFinite(instant) && instant % 1000 === 0);
     // One-off events are instants. Their saved display date may have been
     // recorded in a different zone. Series must retain the original wall time.
@@ -354,7 +387,7 @@ export function writeCalendar(events: readonly CustomEvent[], defaultZone: strin
     // PWA reimport while emitting its exact local wall time to other readers.
     let rounded = false;
     if (event.repeat && instant % 60_000 === 0 && zone.offset(instant) % 60_000 !== 0) {
-      const exact = zone.instant(event.date, event.time);
+      const exact = zone.instant(event.date, time);
       check(Math.ceil(exact / 60_000) * 60_000 === instant);
       instant = exact;
       event = { ...event, instant: new Date(exact).toISOString() };
@@ -378,16 +411,16 @@ export function writeCalendar(events: readonly CustomEvent[], defaultZone: strin
   line('CALSCALE:GREGORIAN');
   for (const [zone, { first, last }] of ranges) writeZone(zone, first, last, line);
   const now = utcStamp(Date.now());
-  for (const { event, zone, start, rounded } of entries) {
+  for (const [index, { event, zone, start, rounded }] of entries.entries()) {
     line('BEGIN:VEVENT');
     line('UID:' + calendarId(event.id) + uidSuffix);
     line('DTSTAMP:' + now);
     line('DTSTART' + start);
+    if (!events[index].time) line('X-KHMER-ALL-DAY:' + compactDate(event.date));
     line('SUMMARY:' + escape(event.title));
     if (event.notes) line('DESCRIPTION:' + escape(event.notes));
     if (event.repeat) {
       if (rounded) line('X-KHMER-PWA-ROUNDED-ANCHOR:TRUE');
-      if (!event.time) line('X-KHMER-DATE-ZONE:' + zone.name);
       writeRule(event, zone, line);
     }
     line('END:VEVENT');

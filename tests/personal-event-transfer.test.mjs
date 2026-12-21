@@ -35,12 +35,36 @@ test('export, preview and confirm a personal calendar without reminders, setting
   assert.match(backup.name, /^personal-events-\d{4}-\d\d-\d\d\.ics$/);
   assert.equal(backup.type, 'text/calendar');
   assert.doesNotMatch(await backup.text(), /VALARM|remind|todayTimeZone/);
+  assert.match(await backup.text(), /DTSTART:20260910T090000/);
+  assert.equal(Storage.getCustomEvents()[0].time, undefined);
+  assert.equal((await previewImport(backup, settings)).duplicates, 2);
   records.delete(key);
   const preview = await previewImport(backup, settings);
   assert.equal(records.has(key), false);
   assert.equal(commitImport(preview, settings), 2);
   assert.deepEqual(Storage.getCustomEvents(), [first, second].map(restored));
   assert.deepEqual(await previewImport(backup, settings), { events: [], duplicates: 2, skipped: 0, warnings: 0 });
+});
+
+test('a real 09:00 appointment and an otherwise identical all-day event survive a restore', async () => {
+  for (const repeat of [{}, { repeat: { frequency: 'yearly', until: '2029-09-10', timeZone: 'Asia/Phnom_Penh' } }]) {
+    const allDay = { ...first, ...repeat };
+    const real = { ...allDay, id: 'custom_real', time: '09:00', instant: first.date + 'T02:00:00.000Z' };
+    const preview = await previewImport(file([allDay, real]), settings);
+    assert.deepEqual(preview.events, [allDay, real].map(restored));
+    assert.equal(commitImport(preview, settings), 2);
+    assert.equal((await previewImport(file([allDay, real]), settings)).duplicates, 2);
+    records.clear();
+  }
+});
+
+test('an edited appointment overrides the original all-day hint', async () => {
+  const text = await file([first]).text();
+  for (const change of ['20260910T103000', '20260911T090000', '20260910T090000\r\nDURATION:PT1H',
+    '20260910T090000\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT15M\r\nEND:VALARM']) {
+    const updated = new File([text.replace('20260910T090000', change)], 'event.ics');
+    assert.ok((await previewImport(updated, settings)).events[0].time);
+  }
 });
 
 test('recheck existing IDs and content on confirmation, including unknown saved records', async () => {

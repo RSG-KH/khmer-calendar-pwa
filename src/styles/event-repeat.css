@@ -51,8 +51,8 @@
 .event-repeat-interval input { width: 100%; padding: 8px 10px; border: 1px solid var(--outline); border-radius: 8px; background: var(--bg-surface); color: var(--text-primary); }
 .event-repeat-end { display: grid; gap: 4px; min-width: 0; }
 .event-repeat-short { padding-top: 12px; }
-.event-repeat-toggle { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 44px; padding: 6px 0; font-size: calc(13px * var(--font-scale)); cursor: pointer; }
-.modal-dialog-surface .event-repeat-toggle .settings-switch { min-height: 30px; margin: 0; }
+.event-repeat-toggle, .event-all-day { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 44px; padding: 6px 0; font-size: calc(13px * var(--font-scale)); cursor: pointer; }
+.modal-dialog-surface :is(.event-repeat-toggle, .event-all-day) .settings-switch { min-height: 30px; margin: 0; }
 .event-repeat-block p { margin: 0; }
 .event-repeat-preview { padding: 12px; border-radius: 12px; background: var(--bg-surface-variant); display: grid; gap: 10px; }
 .event-repeat-dates { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }

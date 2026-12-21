@@ -11,6 +11,7 @@ import { dateTimeInZone, namedTimeZone } from '../domain/DateTime';
 import { repeatDateLabel } from './EventRepeatField';
 import { escapeHtml } from './html';
 import { hideModal, setupModal, showModal } from './Modal';
+import { isIOS } from './Platform';
 
 const icon = (path: string) => `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
   stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${path}"/></svg>`;
@@ -76,7 +77,7 @@ function previewRow(event: CustomEvent, settings: AppSettings): string {
   const zone = namedTimeZone(repeat?.timeZone ?? settings.todayTimeZone);
   const start = event.instant && !repeat ? dateTimeInZone(new Date(event.instant), zone) : event;
   const date = repeatDateLabel(start.date, k);
-  const when = start.time ? `${date} · ${start.time} · ${zone.replaceAll('_', ' ')}` : date;
+  const when = start.time ? `${date} · ${start.time} · ${zone.replaceAll('_', ' ')}` : `${date} · ${L.text('event.all_day', k)}`;
   let schedule = '';
   if (repeat) {
     const interval = CalendarWords.number(repeat.interval ?? 1, k);
@@ -107,8 +108,8 @@ export function renderTransfer(container: HTMLElement, settings: AppSettings): (
     </section>
     <h2 class="section-label">${k ? 'នាំចេញ' : 'EXPORT'}</h2>
     <section class="settings-card transfer-card">
-      <p class="settings-subtitle">${k ? 'រក្សាទុកព្រឹត្តិការណ៍ផ្ទាល់ខ្លួនទាំងអស់ និងកំណត់ចំណាំជា .ics។ ទិន្នន័យធំត្រូវបានរក្សាទុកជា .zip។'
-        : 'Save all personal events and notes as .ics files. Large exports use .zip.'}</p>
+      <p class="settings-subtitle">${k ? 'រក្សាទុកព្រឹត្តិការណ៍ផ្ទាល់ខ្លួន និងកំណត់ចំណាំជា .ics ឬ .zip។ ព្រឹត្តិការណ៍ពេញមួយថ្ងៃប្រើម៉ោង 09:00 ក្នុងឯកសារ។'
+        : 'Save personal events and notes as .ics or .zip. All-day events use 09:00 in the file.'}</p>
       <button type="button" class="btn-today-pill transfer-primary" id="personal-export">${exportIcon} ${exportLabel}</button>
     </section>`;
 
@@ -203,8 +204,13 @@ export function renderTransfer(container: HTMLElement, settings: AppSettings): (
       const warning = k
         ? `មានព្រឹត្តិការណ៍លើសពី ${limit} ក្នុងមួយឆ្នាំ។ កម្មវិធីមិនអាចនាំចូលឯកសារនេះវិញបានទេ។ សូមកុំលុបទិន្នន័យដើម។`
         : `One year exceeds the import limit of ${limit} occurrences. This app can’t restore the file as is. Keep your original data.`;
-      dialog.show(k ? 'បានចាប់ផ្ដើមទាញយក' : 'Download started',
-        escapeHtml(result.file.name) + (result.exceedsYearLimit ? `<p>${warning}</p>` : ''));
+      // Anchor downloads have no completion callback. A preview may still
+      // require an explicit Save to Files in the system share sheet.
+      const help = isIOS() ? (k
+        ? 'សូមពិនិត្យក្នុងកម្មវិធី Files។ ប្រសិនបើឯកសារបើកបង្ហាញ សូមចុច ចែករំលែក → Save to Files។'
+        : 'Check Files for your download. If a preview opens, choose Share → Save to Files.') : '';
+      dialog.show(k ? 'បានស្នើសុំទាញយក' : 'Download requested',
+        escapeHtml(result.file.name) + (help ? `<p>${help}</p>` : '') + (result.exceedsYearLimit ? `<p>${warning}</p>` : ''));
     } catch (error) {
       const message = error instanceof TransferStorageError ? storageError
         : error instanceof TransferLimitError ? (k ? 'ទិន្នន័យធំពេកសម្រាប់នាំចេញ។' : 'The calendar is too large to export.')

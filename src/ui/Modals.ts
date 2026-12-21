@@ -8,7 +8,7 @@ import { calendarCatalog, knowledgeForOccurrence, summaryForOccurrence } from '.
 import { KhmerDateDetails } from '../domain/KhmerDateDetails';
 import { calendarEngine } from '../domain/KhmerCalendar';
 import { Zodiac } from '../domain/Zodiac';
-import { dateTimeInZone, eventInstant, isSupportedDate, namedTimeZone, timeZoneOffsetLabel } from '../domain/DateTime';
+import { DEFAULT_EVENT_TIME, dateTimeInZone, eventInstant, isSupportedDate, namedTimeZone, timeZoneOffsetLabel } from '../domain/DateTime';
 import { escapeHtml } from './html';
 import { setupModal, showModal, hideModal } from './Modal';
 import { prefersNativeTimePicker } from './Platform';
@@ -758,12 +758,14 @@ export class CustomEventModal {
     const isEdit = !!existing;
     const initialTitle = existing?.title || '';
     const initialDate = existing?.date || dateStr;
-    const initialTime = existing ? existing.time || '' : '09:00';
+    const defaultTime = DEFAULT_EVENT_TIME;
+    const initialTime = existing?.time || defaultTime;
     const initialNotes = existing?.notes || '';
     const zone = Storage.getSettings().todayTimeZone;
-    const seriesZone = existing?.repeat?.timeZone || namedTimeZone(zone);
-    const editorZone = existing?.repeat ? seriesZone : zone;
-    const displayZone = existing?.repeat && seriesZone !== namedTimeZone(zone) ? seriesZone : zone;
+    const timedSeries = existing?.time && existing.repeat;
+    const seriesZone = timedSeries ? timedSeries.timeZone : namedTimeZone(zone);
+    const editorZone = timedSeries ? seriesZone : zone;
+    const displayZone = timedSeries && seriesZone !== namedTimeZone(zone) ? seriesZone : zone;
     const zoneLabel = displayZone === 'local' ? L.text('ui.local_short', isKhmer)
       : displayZone === 'cambodia' || displayZone === 'Asia/Phnom_Penh' ? L.text('ui.cambodia_short', isKhmer)
       : displayZone;
@@ -795,9 +797,14 @@ export class CustomEventModal {
               </div>
             </div>
 
-            <div>
+            <label class="event-all-day">
+              <span>${L.text('event.all_day', isKhmer)}</span>
+              <input type="checkbox" class="settings-switch" role="switch" id="ev-all-day" ${isEdit && !existing?.time ? 'checked' : ''} />
+            </label>
+
+            <div id="ev-time-field">
               <label id="ev-time-label" ${nativeTimePicker ? 'for="ev-time"' : ''} style="display: block; font-size: calc(13px * var(--font-scale)); font-weight: 500; color: var(--on-surface-variant); margin-bottom: 4px;">
-                ${L.text('ui.time_hh_mm.8cf351', isKhmer)}
+                ${L.text('ui.time_hh_mm.8cf351', isKhmer)} <span class="required-marker">*</span>
               </label>
               ${nativeTimePicker ? `<div class="event-native-field">
                 <input type="time" id="ev-time" step="60" value="${escapeHtml(initialTime)}" />
@@ -834,38 +841,52 @@ export class CustomEventModal {
     this.overlay.querySelector('.btn-form-cancel')!.addEventListener('click', () => this.close());
 
     const form = this.overlay.querySelector('#custom-event-form') as HTMLFormElement;
-    this.repeatField = new EventRepeatField(form.querySelector('.event-repeat-block')!, form.querySelector('#ev-date')!, isKhmer, seriesZone, existing?.repeat);
-    this.cleanupDateField = setupEventDateField(form.querySelector('#ev-date')!, isKhmer);
+    const dateInput = form.querySelector<HTMLInputElement>('#ev-date')!;
+    const timeInput = form.querySelector<HTMLInputElement>('#ev-time')!;
+    const allDay = form.querySelector<HTMLInputElement>('#ev-all-day')!;
+    const timeField = form.querySelector<HTMLElement>('#ev-time-field')!;
+    const zoneHeader = this.overlay.querySelector<HTMLElement>('.event-time-zone')!;
+    const error = form.querySelector('.form-error')!;
+    this.repeatField = new EventRepeatField(form.querySelector('.event-repeat-block')!, dateInput, isKhmer, seriesZone, existing?.repeat);
+    this.cleanupDateField = setupEventDateField(dateInput, isKhmer);
     if (!nativeTimePicker) {
-      this.cleanupTimeField = setupTimeField(
-        form.querySelector('.custom-time-field')!, form.querySelector<HTMLInputElement>('#ev-time')!, isKhmer
-      );
+      this.cleanupTimeField = setupTimeField(form.querySelector('.custom-time-field')!, timeInput, isKhmer, defaultTime);
     }
     const updateZoneOffset = () => {
-      const date = form.querySelector<HTMLInputElement>('#ev-date')!.value;
-      const time = form.querySelector<HTMLInputElement>('#ev-time')!.value;
-      const instant = eventInstant(date, time || '12:00', editorZone)
+      if (allDay.checked) return;
+      const date = dateInput.value;
+      const instant = eventInstant(date, timeInput.value || '12:00', editorZone)
         ?? eventInstant(date, '12:00', editorZone);
-      this.overlay.querySelector('.event-time-zone-offset')!.textContent =
+      zoneHeader.querySelector('.event-time-zone-offset')!.textContent =
         `(${timeZoneOffsetLabel(editorZone, instant ? new Date(instant) : new Date())})`;
     };
-    for (const id of ['#ev-date', '#ev-time']) {
-      form.querySelector(id)!.addEventListener('input', updateZoneOffset);
-      form.querySelector(id)!.addEventListener('change', updateZoneOffset);
+    for (const input of [dateInput, timeInput]) {
+      input.addEventListener('input', updateZoneOffset);
+      input.addEventListener('change', updateZoneOffset);
     }
-    updateZoneOffset();
+    const updateTimeMode = () => {
+      // Preserve the draft when the user temporarily turns on All day.
+      timeField.hidden = zoneHeader.hidden = timeInput.disabled = allDay.checked;
+      timeInput.required = nativeTimePicker && !allDay.checked;
+      if (!allDay.checked && !timeInput.value) timeInput.value = defaultTime;
+      error.textContent = '';
+      updateZoneOffset();
+    };
+    allDay.addEventListener('change', updateTimeMode);
+    updateTimeMode();
     form.addEventListener('submit', (e) => {
       e.preventDefault();
       const title = (this.overlay.querySelector('#ev-title') as HTMLInputElement).value.trim();
-      const date = (this.overlay.querySelector('#ev-date') as HTMLInputElement).value;
-      const time = (this.overlay.querySelector('#ev-time') as HTMLInputElement).value;
+      const date = dateInput.value;
+      const time = allDay.checked ? '' : timeInput.value;
       const notes = (this.overlay.querySelector('#ev-notes') as HTMLTextAreaElement).value.trim();
 
-      if (!title || !isSupportedDate(date)) return;
+      if (!title || !isSupportedDate(date) || (!allDay.checked && !time)) return;
       if (!this.repeatField!.validate()) return;
       const repeat = this.repeatField!.value();
+      // Date-only series keep their original metadata until given a time.
+      if (repeat && allDay.checked && existing?.repeat) repeat.timeZone = existing.repeat.timeZone;
       const { instant, sourceTimeZone } = editedEventTime(existing, date, time, editorZone, repeat);
-      const error = this.overlay.querySelector('.form-error')!;
       if (time && !instant) {
         error.textContent = L.text('ui.this_time_does_not_exist_because_the_local_clock_change.49ab61', isKhmer);
         return;

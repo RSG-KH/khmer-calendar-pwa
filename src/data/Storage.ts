@@ -246,6 +246,13 @@ class StorageManager {
     return records;
   }
 
+  // Sharing only needs the selected raw record. Fail closed if its ID is
+  // ambiguous, but leave unrelated damaged records alone.
+  eventForSharing(id: string): CustomEvent | undefined {
+    const matches = this.getStoredCustomEvents().filter(item => isRecord(item) && item.id === id);
+    return matches.length === 1 && validStoredEvent(matches[0]) ? matches[0] : undefined;
+  }
+
   // Read once per preview or confirmation. Keep unknown records and reserve
   // their IDs too. A quota failure on the single write leaves the old list intact.
   importCustomEvents(commit: boolean, select: (existing: CustomEvent[], ids: Set<string>) => CustomEvent[]): CustomEvent[] {

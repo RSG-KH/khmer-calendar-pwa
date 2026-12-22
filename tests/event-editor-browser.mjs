@@ -1,5 +1,6 @@
 // Start the PWA locally, then run node tests/event-editor-browser.mjs [URL].
 // Exercise both editor paths in Chromium, including the native input used on iOS.
+import assert from 'node:assert/strict';
 import { withBrowser } from './browser-helpers.mjs';
 
 function checkEditor(native, language) {
@@ -91,4 +92,50 @@ await withBrowser(process.argv[2] ?? 'http://127.0.0.1:5173/', async ({ call, ev
     await load();
     await evaluate('(' + checkEditor + ')(' + native + ',' + JSON.stringify(language) + ')');
   }
+
+  console.log('Changing the device time zone mid-edit');
+  await call('Emulation.setTimezoneOverride', { timezoneId: 'Europe/Brussels' });
+  await evaluate(`
+    localStorage.setItem('khmer_calendar_settings', JSON.stringify({language: 'en', todayTimeZone: 'local'}));
+    localStorage.removeItem('khmer_calendar_custom_events');
+  `);
+  await load();
+  await evaluate(`
+    document.querySelector('.nav-tab[data-page="1"]').click();
+    document.querySelector('.btn-fab-add').click();
+    document.querySelector('#ev-title').value = 'Travel';
+    document.querySelector('#ev-date').value = '2026-12-24';
+    document.querySelector('#ev-time').value = '13:25';
+    document.querySelector('#ev-time').dispatchEvent(new Event('change'));
+    document.querySelector('#ev-notes').value = 'Boarding';
+  `);
+  await call('Emulation.setTimezoneOverride', { timezoneId: 'America/New_York' });
+  await evaluate("window.dispatchEvent(new Event('focus'))");
+  assert.equal(await evaluate("document.querySelector('.event-time-zone').textContent.trim()"), 'Europe/Brussels (UTC+1)');
+  const saved = await evaluate(`
+    document.querySelector('#ev-all-day').click();
+    document.querySelector('#ev-all-day').click();
+    document.querySelector('.btn-form-save').click();
+    JSON.parse(localStorage.getItem('khmer_calendar_custom_events'))[0];
+  `);
+  assert.equal(saved.instant, '2026-12-24T12:25:00.000Z');
+  assert.equal(saved.time, '13:25');
+  assert.equal(saved.notes, 'Boarding');
+  await evaluate(`
+    document.querySelector('.btn-fab-add').click();
+    document.querySelector('#ev-title').value = 'Holiday';
+    document.querySelector('#ev-date').value = '2026-12-31';
+    document.querySelector('#ev-date').dispatchEvent(new Event('change'));
+  `);
+  assert.equal(await evaluate("document.querySelector('.event-time-zone-offset').textContent"), '(UTC-5)');
+  await evaluate("document.querySelector('#ev-all-day').click()");
+  await call('Emulation.setTimezoneOverride', { timezoneId: 'Asia/Phnom_Penh' });
+  const allDay = await evaluate(`
+    window.dispatchEvent(new Event('focus'));
+    document.querySelector('.btn-form-save').click();
+    JSON.parse(localStorage.getItem('khmer_calendar_custom_events'))[1];
+  `);
+  assert.equal(allDay.date, '2026-12-31');
+  assert.equal(allDay.time, undefined);
+  assert.equal(allDay.instant, undefined);
 });

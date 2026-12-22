@@ -76,7 +76,7 @@ function exceptions(event: CustomEvent, rule: EventRepeat, zone: CalendarZone, a
   };
   let exclusion: string | undefined;
   if (event.time) {
-    const first = zone.instant(event.date, event.time);
+    const first = zone.instant(event.date, event.time, true);
     const actual = occurrence(event, zone, event.date);
     if (first !== actual) {
       check(actual === zone.laterFold(event.date, event.time, zone.offset(actual) / 1000));

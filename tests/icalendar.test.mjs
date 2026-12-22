@@ -54,6 +54,26 @@ test('unfold before decoding UTF-8 and parse quoted parameters, lowercase names 
   assert.deepEqual(bytes.slice(split, split + 3), Uint8Array.of(13, 10, 32));
 });
 
+test('a gap at the start of an app series requires the exact shifted occurrence and keeps the original clock', () => {
+  const item = { ...base, date: '2026-03-29', time: '02:30', instant: '2026-03-29T01:30:00.000Z',
+    repeat: { frequency: 'weekly', until: '2026-04-12', timeZone: 'Europe/Brussels' } };
+  const uid = uuid + '@com.rsgkh.calendar';
+  const first = 'DTSTART;TZID=Europe/Brussels:20260329T023000';
+  const rule = 'RRULE:FREQ=WEEKLY;UNTIL=20260412T003000Z';
+  const shifted = 'RDATE:20260329T013000Z';
+  const output = decode(writeCalendar([item], zone));
+  for (const line of [first, rule, shifted]) assert.ok(output.includes(line));
+  assert.deepEqual(roundTrip(item), item);
+  assert.throws(() => writeCalendar([{ ...item, instant: '2026-03-29T02:30:00.000Z' }], zone));
+  const valid = timed(rule + '\n' + shifted, first, uid);
+  for (const invalid of [timed(rule, first, uid), timed('', first, uid),
+    valid.replace(uuid, 'foreign'), valid.replace('@com.rsgkh.calendar', '@example.org'),
+    valid.replace(shifted, 'RDATE:20260329T023000Z'), valid.replace(rule, rule + '\nX-KHMER-ALL-DAY:20260329'),
+    valid.replace(first, 'DTSTART;TZID=Europe/Brussels:20260230T023000')]) {
+    assert.equal(read(invalid).skipped, 1, invalid);
+  }
+});
+
 test('timed events retain their instant after a display-zone change, including the later DST fold', () => {
   const result = read(timed('', 'DTSTART:20260131T234500Z') +
     timed('', 'DTSTART;TZID=Europe/Paris:20260131T234500', 'paris') +
@@ -166,21 +186,41 @@ test('floating all-day exports survive dates skipped in the receiving zone', () 
   }
 });
 
-test('date-only imports stay untimed and export at 09:00 with leap-day fallbacks', () => {
+test('only app UUIDs can mark a 09:00 appointment as all day', () => {
+  const marker = 'X-KHMER-ALL-DAY:20240229';
+  for (const uid of ['foreign@com.rsgkh.calendar', '1-1-1-1-1@com.rsgkh.calendar', uuid, uuid + '@example.org']) {
+    for (const fields of [marker, marker + '\nRRULE:FREQ=YEARLY;COUNT=2']) {
+      const event = read(timed(fields, 'DTSTART:20240229T090000', uid)).events[0];
+      assert.equal(event.time, '09:00');
+      assert.equal(event.instant, '2024-02-29T02:00:00.000Z');
+    }
+  }
+  const local = { id: 'custom_legacy', title: 'Anniversary', date: '2024-02-29' };
+  assert.deepEqual(roundTrip(local), { ...local, id: calendarId(local.id) });
+});
+
+test('date-only imports stay untimed and export with neutral 09:00 UTC leap-day fallbacks', () => {
   const untimed = { id: uuid, title: 'Birthday', date: '2024-02-29',
     repeat: { frequency: 'yearly', until: '2028-02-29', includeFebruary: true, timeZone: zone } };
-  const output = decode(writeCalendar([untimed], zone));
-  assert.match(output, /DTSTART;TZID=Asia\/Phnom_Penh:20240229T090000/);
-  assert.match(output, /RDATE:20250228T020000Z,20260228T020000Z,20270228T020000Z/);
+  const restored = { ...untimed, repeat: { ...untimed.repeat, timeZone: 'UTC' } };
+  const output = decode(writeCalendar([untimed], 'Europe/Brussels'));
+  assert.doesNotMatch(output, /TZID|VTIMEZONE|X-KHMER-DATE-ZONE|Europe\/Brussels|Asia\/Phnom_Penh/);
+  assert.match(output, /DTSTART:20240229T090000Z/);
+  assert.match(output, /RRULE:FREQ=YEARLY;UNTIL=20280229T090000Z/);
+  assert.match(output, /RDATE:20250228T090000Z,20260228T090000Z,20270228T090000Z/);
   assert.match(output, /X-KHMER-ALL-DAY:20240229/);
-  assert.deepEqual(roundTrip(untimed, 'Pacific/Honolulu'), untimed);
+  assert.deepEqual(roundTrip(untimed, 'Pacific/Honolulu'), restored);
   const plain = readCalendar(encode(output.replace('X-KHMER-ALL-DAY:20240229\r\n', '')), zone);
-  assert.deepEqual(plain.events, [{ ...untimed, time: '09:00', instant: '2024-02-29T02:00:00.000Z' }]);
+  assert.deepEqual(plain.events, [{ ...restored, time: '09:00', instant: '2024-02-29T09:00:00.000Z' }]);
   assert.equal(untimed.time, undefined);
+  assert.equal(untimed.repeat.timeZone, zone);
   const legacy = read(timed('RRULE:FREQ=YEARLY;UNTIL=20280229\nX-KHMER-INCLUDE-FEBRUARY:TRUE\nRDATE;VALUE=DATE:20250228,20260228,20270228',
     'DTSTART;VALUE=DATE:20240229'));
   assert.equal(legacy.events[0].time, undefined);
-  assert.deepEqual(legacy.events[0].repeat, untimed.repeat);
+  assert.deepEqual(legacy.events[0].repeat, restored.repeat);
+  const old = read(timed('RRULE:FREQ=WEEKLY;COUNT=3\nX-KHMER-DATE-ZONE:Pacific/Honolulu', 'DTSTART;VALUE=DATE:20240229'));
+  assert.equal(old.events[0].repeat.timeZone, 'Pacific/Honolulu');
+  assert.doesNotMatch(decode(writeCalendar(old.events, zone)), /TZID|VTIMEZONE|X-KHMER-DATE-ZONE|Honolulu|Phnom_Penh/);
   const start = 'DTSTART;VALUE=DATE:20261231';
   const input = read(timed('DTEND;VALUE=DATE:20270101', start) + timed('DTEND;VALUE=DATE:20270102', start));
   assert.equal(input.events.length, 1);
@@ -291,7 +331,10 @@ test('detached cancellations and overrides exclude the whole affected UID in eit
       assert.deepEqual(result.events, read(other).events);
     }
   }
-  assert.equal(read('METHOD:CANCEL\n' + master + other).skipped, 2);
+  for (const method of ['METHOD:CANCEL', 'METHOD;X-SOURCE=SYNC:CANCEL', 'method;x-source="urn:sync;test":cancel']) {
+    assert.equal(read(method + '\n' + master + other).skipped, 2);
+  }
+  assert.deepEqual(read('METHOD;X-SOURCE="urn:test:CANCEL":PUBLISH\n' + master), read(master));
 });
 
 test('archive cancellation and override UIDs exclude the master even across files and in either order', () => {

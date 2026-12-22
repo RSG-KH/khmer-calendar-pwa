@@ -30,9 +30,7 @@ function formatUuid(hex: string) {
 
 // Match Android's UUID.nameUUIDFromBytes for foreign UIDs. Java hashes the
 // UTF-8 bytes directly with no namespace prefix. This is only an event ID.
-function importedId(uid: string) {
-  const own = uid.endsWith(uidSuffix) && uid.slice(0, -uidSuffix.length);
-  if (own && uuid.test(own)) return own;
+function foreignId(uid: string) {
   const bytes = md5(encoder.encode('uid:' + uid));
   bytes[6] = (bytes[6] & 0x0f) | 0x30; // UUID version 3
   bytes[8] = (bytes[8] & 0x3f) | 0x80; // RFC 4122 variant
@@ -90,13 +88,13 @@ function property(line: string): CalendarField {
   throw new RangeError('Malformed calendar field');
 }
 
-function timestamp(field: CalendarField, defaultZone: CalendarZone, zones: ZoneLookup) {
+function timestamp(field: CalendarField, defaultZone: CalendarZone, zones: ZoneLookup, allowGap = false) {
   check((field.params.get('VALUE') ?? 'DATE-TIME').toUpperCase() === 'DATE-TIME');
   const { date, time, seconds, utc } = parseTimestamp(field.value);
   const name = field.params.get('TZID');
   check(!utc || name === undefined);
   const zone = utc ? zones('UTC') : name === undefined ? defaultZone : zones(name.replace(/^\//, ''));
-  const ms = zone.instant(date, time) + seconds * 1000;
+  const ms = zone.instant(date, time, allowGap) + seconds * 1000;
   return { date, time, zone, ms, seconds, utc };
 }
 
@@ -139,13 +137,16 @@ function parseEvent(fields: CalendarField[], display: CalendarZone, zones: ZoneL
   check(title && title.length <= 120 && (!notes || notes.length <= 2000));
   const uidField = one(fields, 'UID');
   const uid = uidField && text(uidField);
-  const series = !!one(fields, 'RRULE');
+  const candidate = uid?.endsWith(uidSuffix) ? uid.slice(0, -uidSuffix.length) : undefined;
+  const appId = candidate && uuid.test(candidate) ? candidate : undefined;
+  const rule = one(fields, 'RRULE');
+  const series = !!rule;
   check(uid === undefined ? !series : uid.length > 0 && uid.length <= 1024);
   const event: CustomEvent = { id: '', title, date: '', ...(notes ? { notes } : {}) };
   const untimed = start.params.get('VALUE')?.toUpperCase() === 'DATE';
   const originalZone = one(fields, 'X-KHMER-TZID');
   const fold = one(fields, 'X-KHMER-OFFSET-SECONDS');
-  const hintedDate = !untimed && uid?.endsWith(uidSuffix) && !alarm && !one(fields, 'DTEND') && !one(fields, 'DURATION')
+  const hintedDate = !untimed && appId && !alarm && !one(fields, 'DTEND') && !one(fields, 'DURATION')
     ? one(fields, 'X-KHMER-ALL-DAY')?.value : undefined;
   // The receiving zone may have skipped this date. Validate a floating
   // compatibility start in UTC and keep only its original calendar date.
@@ -155,11 +156,17 @@ function parseEvent(fields: CalendarField[], display: CalendarZone, zones: ZoneL
   if (untimed || floatingDay) {
     check(!start.params.has('TZID') && !originalZone && !fold);
     event.date = floatingDay ? timestamp(start, zones('UTC'), zones).date : parseDate(start.value);
-    const savedZone = one(fields, 'X-KHMER-DATE-ZONE');
-    if (savedZone) zone = zones(savedZone.value);
+    // Older files may specify a zone. Plain dates have no local clock.
+    zone = zones(one(fields, 'X-KHMER-DATE-ZONE')?.value ?? 'UTC');
     checkEnd(fields, civil(event.date), true, display, zones);
   } else {
-    const anchor = timestamp(start, display, zones);
+    // A zone update can put an existing series' first wall time in a gap.
+    // Only our own series can shift forward, and readRule verifies that
+    // RDATE contains the exact replacement instant.
+    const allowGap = !!appId && start.params.has('TZID') && !!rule && /(?:^|;)UNTIL=/i.test(rule.value) &&
+      fields.some(f => f.name === 'RDATE') && !originalZone && !fold && !fields.some(f =>
+        f.name === 'X-KHMER-ALL-DAY' || f.name === 'X-KHMER-DATE-ZONE' || f.name === 'X-KHMER-PWA-ROUNDED-ANCHOR');
+    const anchor = timestamp(start, display, zones, allowGap);
     check(anchor.seconds === 0);
     zone = anchor.zone;
     let ms = anchor.ms;
@@ -200,7 +207,7 @@ function parseEvent(fields: CalendarField[], display: CalendarZone, zones: ZoneL
       if (!canWriteUtc(Date.parse(event.instant))) event.sourceTimeZone = zone.name;
     }
   }
-  event.id = uid ? importedId(uid) : pwaId(JSON.stringify([title, notes, event.instant ?? event.date]));
+  event.id = uid ? appId ?? foreignId(uid) : pwaId(JSON.stringify([title, notes, event.instant ?? event.date]));
   return event;
 }
 
@@ -364,16 +371,15 @@ export function writeCalendar(events: readonly CustomEvent[], defaultZone: strin
     // time. A floating one-off means 09:00 on the recipient's calendar.
     if (!event.time) {
       check(!event.instant);
-      // Some zones skipped an entire date. Keep the date in the file even
-      // when the compatibility start cannot exist in the selected zone.
-      const localStart = zonedEventInstant(event.date, DEFAULT_EVENT_TIME, defaultZone);
-      const zone = zones(localStart ? defaultZone : 'UTC');
       if (!event.repeat) {
-        return { event, zone,
+        // Some zones skipped an entire date. Preserve it even if no local start exists.
+        const localStart = zonedEventInstant(event.date, DEFAULT_EVENT_TIME, defaultZone);
+        return { event, zone: zones('UTC'),
           start: ':' + compactDate(event.date) + 'T' + DEFAULT_EVENT_TIME.replace(':', '') + '00' + (localStart ? '' : 'Z') };
       }
-      // Repeats need a named zone for the UTC UNTIL and month-end RDATEs.
-      event = { ...event, time: DEFAULT_EVENT_TIME, repeat: { ...event.repeat, timeZone: zone.name } };
+      // Use UTC for compatibility starts, UNTIL and RDATE. An all-day
+      // schedule must not disclose the sender's display or saved zone.
+      event = { ...event, time: DEFAULT_EVENT_TIME, repeat: { ...event.repeat, timeZone: 'UTC' } };
     }
     let zone = zones(namedTimeZone(event.repeat?.timeZone ?? defaultZone));
     const time = event.time!;
@@ -396,8 +402,10 @@ export function writeCalendar(events: readonly CustomEvent[], defaultZone: strin
       event = { ...event, instant: new Date(exact).toISOString() };
       rounded = true;
     }
-    const wall = instant + zone.offset(instant);
-    check(event.repeat ? civil(event.date, event.time) === wall : wall % 60_000 === 0 && isSupportedDate(isoDay(wall)));
+    const actualWall = instant + zone.offset(instant);
+    const wall = event.repeat ? civil(event.date, time) : actualWall;
+    if (event.repeat) check(wall === actualWall || zone.instant(event.date, time, true) === instant);
+    else check(wall % 60_000 === 0 && isSupportedDate(isoDay(wall)));
     const local = stamp(wall);
     if (zone.name === 'UTC') return { event, zone, start: ':' + local + 'Z' };
     const first = instant - 2 * DAY;

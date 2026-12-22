@@ -30,7 +30,8 @@ function contentKey(event: CustomEvent, zone: string): string {
   const rule = event.repeat;
   const start = event.instant || (event.time && eventInstant(event.date, event.time, rule?.timeZone || zone));
   return JSON.stringify([event.title, event.notes || '', start ? Date.parse(start) : [event.date, event.time || ''],
-    rule && [rule.frequency, rule.until, event.time ? rule.timeZone : '', rule.frequency === 'days' && rule.interval,
+    // A shifted gap occurrence can share an instant with a different wall-clock series.
+    rule && [event.date, event.time || '', rule.frequency, rule.until, event.time ? rule.timeZone : '', rule.frequency === 'days' && rule.interval,
       !!rule.includeThirty, !!rule.includeFebruary]]);
 }
 

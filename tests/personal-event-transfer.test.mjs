@@ -51,7 +51,8 @@ test('a real 09:00 appointment and an otherwise identical all-day event survive 
     const allDay = { ...first, ...repeat };
     const real = { ...allDay, id: 'custom_real', time: '09:00', instant: first.date + 'T02:00:00.000Z' };
     const preview = await previewImport(file([allDay, real]), settings);
-    assert.deepEqual(preview.events, [allDay, real].map(restored));
+    const expected = allDay.repeat ? { ...allDay, repeat: { ...allDay.repeat, timeZone: 'UTC' } } : allDay;
+    assert.deepEqual(preview.events, [expected, real].map(restored));
     assert.equal(commitImport(preview, settings), 2);
     assert.equal((await previewImport(file([allDay, real]), settings)).duplicates, 2);
     records.clear();
@@ -201,6 +202,75 @@ test('ending a historical series and editing its title keep the exact instant ex
   const changed = editedEventTime(local, local.date, local.time, 'cambodia', repeat);
   save([{ ...local, ...changed, repeat }]);
   assert.ok(exportEvents(settings).file.size > 0);
+});
+
+test('updated zone rules resolve a series by wall time without moving one-offs or rewriting stored anchors', async () => {
+  const series = { ...first, date: '2026-07-01', time: '09:00', instant: '2026-07-01T08:00:00.000Z',
+    repeat: { frequency: 'weekly', until: '2026-07-15', timeZone: 'Europe/Brussels' } };
+  const one = { ...series, id: 'one', repeat: undefined };
+  const corrected = { ...series, instant: '2026-07-01T07:00:00.000Z' };
+  save([series, one]);
+  const raw = records.get(key);
+  const [schedule, appointment] = Storage.getCustomEvents('Europe/Brussels');
+  assert.deepEqual(schedule, corrected);
+  assert.equal(appointment.instant, one.instant);
+  assert.equal(appointment.time, '10:00');
+  const occurrences = EventRepository.forMonth(2026, 7).filter(row => row.seriesId === series.id);
+  assert.deepEqual(occurrences.map(row => row.time), ['14:00', '14:00', '14:00']);
+  const single = shareEventFile(occurrences[0], false, settings);
+  const all = shareEventFile(occurrences[0], true, settings);
+  const backup = exportEvents(settings).file;
+  assert.equal(records.get(key), raw);
+  const preview = await previewImport(file([{ ...corrected, id: 'elsewhere' }, second]), settings);
+  assert.equal(preview.duplicates, 1);
+  assert.equal(commitImport(preview, settings), 1);
+  Storage.saveCustomEventSync({ ...second, id: 'other' });
+  assert.deepEqual(JSON.parse(records.get(key))[0], series);
+  Storage.saveCustomEventSync({ ...schedule, title: 'Edited' });
+  assert.deepEqual(JSON.parse(records.get(key))[0], { ...corrected, title: 'Edited' });
+  save([]);
+  assert.equal((await previewImport(single, settings)).events[0].instant, corrected.instant);
+  assert.deepEqual((await previewImport(all, settings)).events, [restored(corrected)]);
+  assert.deepEqual((await previewImport(backup, settings)).events.map(row => row.instant), [corrected.instant, one.instant]);
+});
+
+test('a newly skipped first time shifts only that occurrence and stays distinct from a later series', async () => {
+  const series = { ...first, date: '2026-03-29', time: '02:30', instant: '2026-03-29T00:30:00.000Z',
+    repeat: { frequency: 'weekly', until: '2026-04-05', timeZone: 'Europe/Brussels' } };
+  save([series]);
+  const updated = { ...series, instant: '2026-03-29T01:30:00.000Z' };
+  assert.deepEqual(Storage.getCustomEvents(), [updated]);
+  const firstDay = EventRepository.forMonth(2026, 3).find(row => row.seriesId === series.id);
+  const next = EventRepository.forMonth(2026, 4).find(row => row.seriesId === series.id);
+  assert.equal(firstDay.instant, updated.instant);
+  assert.equal(next.instant, '2026-04-05T00:30:00.000Z');
+  const different = { ...updated, id: 'different', time: '03:30' };
+  assert.equal((await previewImport(file([different]), settings)).duplicates, 0);
+  const all = shareEventFile(firstDay, true, settings);
+  const backup = exportEvents(settings).file;
+  assert.deepEqual(JSON.parse(records.get(key)), [series]);
+  save([]);
+  for (const source of [all, backup]) {
+    assert.deepEqual((await previewImport(source, settings)).events, [restored(updated)]);
+  }
+});
+
+test('both offsets of a repeated hour survive, but impossible and fixed-zone mismatches still block backup', async () => {
+  const series = { ...first, date: '2026-10-25', time: '02:30', instant: '2026-10-25T00:30:00.000Z',
+    repeat: { frequency: 'weekly', until: '2026-11-08', timeZone: 'Europe/Brussels' } };
+  const later = { ...series, id: 'later', instant: '2026-10-25T01:30:00.000Z' };
+  save([series, later]);
+  assert.deepEqual(Storage.getCustomEvents(), [series, later]);
+  const backup = exportEvents(settings).file;
+  save([]);
+  assert.deepEqual((await previewImport(backup, settings)).events, [series, later].map(restored));
+  for (const damaged of [{ ...series, instant: '2025-10-25T01:30:00.000Z' },
+    { ...series, repeat: { ...series.repeat, timeZone: 'UTC' } }]) {
+    save([damaged, second]);
+    assert.deepEqual(Storage.getCustomEvents(), [second]);
+    assert.throws(() => exportEvents(settings), TransferStorageError);
+    assert.throws(() => Storage.saveCustomEventSync(damaged), RangeError);
+  }
 });
 
 test('sharing uses the selected occurrence or its original series across time zones', async () => {

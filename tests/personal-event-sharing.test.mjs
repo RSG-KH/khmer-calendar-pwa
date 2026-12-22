@@ -107,8 +107,8 @@ test('share occurrence and share series use different dates and recurrence rules
     assert.equal(ui.shared.length, 0);
     ui.sheet.querySelector('#share-' + action).click();
     const content = await ui.shared[0].text();
-    assert.ok(content.includes((action === 'series' ? 'DTSTART;TZID=Asia/Phnom_Penh:' : 'DTSTART:') + date + 'T090000'));
-    assert.doesNotMatch(content, /DTSTART;VALUE=DATE:/);
+    assert.ok(content.includes(`DTSTART:${date}T090000${action === 'series' ? 'Z' : ''}\r\n`));
+    assert.doesNotMatch(content, /DTSTART;VALUE=DATE:|TZID|VTIMEZONE/);
     assert.equal(content.includes('RRULE:FREQ=WEEKLY'), action === 'series');
   }
 });

@@ -738,6 +738,7 @@ export class CustomEventModal {
   private onSaved: (event: CustomEvent) => void;
   private cleanupTimeField?: () => void;
   private cleanupDateField?: () => void;
+  private cleanupZone?: () => void;
   private repeatField?: EventRepeatField;
 
   constructor(onSaved: (event: CustomEvent) => void) {
@@ -751,6 +752,7 @@ export class CustomEventModal {
   }
 
   open(dateStr: string, isKhmer: boolean, existing?: CustomEvent) {
+    this.cleanupZone?.();
     this.cleanupDateField?.();
     this.cleanupTimeField?.();
     this.cleanupTimeField = undefined;
@@ -763,19 +765,15 @@ export class CustomEventModal {
     const initialNotes = existing?.notes || '';
     const zone = Storage.getSettings().todayTimeZone;
     const timedSeries = existing?.time && existing.repeat;
-    const seriesZone = timedSeries ? timedSeries.timeZone : namedTimeZone(zone);
-    const editorZone = timedSeries ? seriesZone : zone;
-    const displayZone = timedSeries && seriesZone !== namedTimeZone(zone) ? seriesZone : zone;
-    const zoneLabel = displayZone === 'local' ? L.text('ui.local_short', isKhmer)
-      : displayZone === 'cambodia' || displayZone === 'Asia/Phnom_Penh' ? L.text('ui.cambodia_short', isKhmer)
-      : displayZone;
+    // Resolve Local once so resuming in a different zone cannot reinterpret a draft.
+    const editorZone = namedTimeZone(timedSeries ? timedSeries.timeZone : zone);
     const nativeTimePicker = prefersNativeTimePicker();
 
     this.overlay.innerHTML = `
       <div class="modal-dialog-surface event-editor-dialog ${nativeTimePicker ? '' : 'custom-time-editor'}">
         <div class="event-editor-header">
           <div class="event-editor-title">${L.text(existing?.repeat ? 'repeat.edit_series' : isEdit ? 'ui.edit_event.c29d7a' : 'ui.add_event.bf2f10', isKhmer)}</div>
-          <div class="event-time-zone">${escapeHtml(zoneLabel)} <span class="event-time-zone-offset"></span></div>
+          <div class="event-time-zone"><span class="event-time-zone-name"></span> <span class="event-time-zone-offset"></span></div>
         </div>
 
         <form id="custom-event-form" class="event-editor-form" style="display: flex; flex-direction: column; gap: 14px;">
@@ -847,13 +845,16 @@ export class CustomEventModal {
     const timeField = form.querySelector<HTMLElement>('#ev-time-field')!;
     const zoneHeader = this.overlay.querySelector<HTMLElement>('.event-time-zone')!;
     const error = form.querySelector('.form-error')!;
-    this.repeatField = new EventRepeatField(form.querySelector('.event-repeat-block')!, dateInput, isKhmer, seriesZone, existing?.repeat);
+    this.repeatField = new EventRepeatField(form.querySelector('.event-repeat-block')!, dateInput, isKhmer, editorZone, existing?.repeat);
     this.cleanupDateField = setupEventDateField(dateInput, isKhmer);
     if (!nativeTimePicker) {
       this.cleanupTimeField = setupTimeField(form.querySelector('.custom-time-field')!, timeInput, isKhmer, defaultTime);
     }
     const updateZoneOffset = () => {
       if (allDay.checked) return;
+      const local = zone === 'local' && editorZone === namedTimeZone(zone);
+      zoneHeader.querySelector('.event-time-zone-name')!.textContent = local ? L.text('ui.local_short', isKhmer)
+        : editorZone === 'Asia/Phnom_Penh' ? L.text('ui.cambodia_short', isKhmer) : editorZone;
       const date = dateInput.value;
       const instant = eventInstant(date, timeInput.value || '12:00', editorZone)
         ?? eventInstant(date, '12:00', editorZone);
@@ -864,6 +865,12 @@ export class CustomEventModal {
       input.addEventListener('input', updateZoneOffset);
       input.addEventListener('change', updateZoneOffset);
     }
+    window.addEventListener('focus', updateZoneOffset);
+    document.addEventListener('visibilitychange', updateZoneOffset);
+    this.cleanupZone = () => {
+      window.removeEventListener('focus', updateZoneOffset);
+      document.removeEventListener('visibilitychange', updateZoneOffset);
+    };
     const updateTimeMode = () => {
       // Preserve the draft when the user temporarily turns on All day.
       timeField.hidden = zoneHeader.hidden = timeInput.disabled = allDay.checked;
@@ -917,6 +924,8 @@ export class CustomEventModal {
   }
 
   close() {
+    this.cleanupZone?.();
+    this.cleanupZone = undefined;
     this.cleanupDateField?.();
     this.cleanupDateField = undefined;
     this.cleanupTimeField?.();

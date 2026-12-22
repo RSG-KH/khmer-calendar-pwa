@@ -1,6 +1,6 @@
 // Copyright (c) 2026 RSG-KH | Apache-2.0 License
 
-import { dateTimeInZone, isSupportedDate, namedTimeZone, TodayTimeZone } from '../domain/DateTime';
+import { dateTimeInZone, isSupportedDate, namedTimeZone, TodayTimeZone, zonedEventInstant } from '../domain/DateTime';
 import { validRepeat, type EventRepeat } from '../domain/EventRepeat';
 import { defaultFontScale, type FontScale } from '../ui/Platform';
 import { DEFAULT_RISING_PLACE, validBirthplace, type BirthplaceSelection } from './Birthplaces';
@@ -114,6 +114,28 @@ function validStoredEvent(value: unknown): value is CustomEvent {
   return true;
 }
 
+// A recurring event keeps its civil schedule when time-zone rules change.
+// Resolve stale anchors only in memory. An unrelated save must keep the original
+// instant on disk, including the user's choice of offset in a repeated hour.
+function readStoredEvent(value: unknown): CustomEvent | undefined {
+  if (!validStoredEvent(value)) return undefined;
+  if (!value.repeat || !value.time || !value.instant) return value;
+  const zone = value.repeat.timeZone;
+  const original = new Date(value.instant);
+  const local = dateTimeInZone(original, zone);
+  if (local.date === value.date && local.time === value.time) return value;
+
+  // Impossible offsets and a mismatch in a fixed zone indicate damaged data.
+  const offset = Date.parse(`${value.date}T${value.time}:00Z`) - original.getTime();
+  if (Math.abs(offset) > 18 * 3_600_000 || offset % 1000 !== 0 || /^(?:UTC|GMT|Etc\/|[+-])/i.test(zone)) return undefined;
+  const instant = zonedEventInstant(value.date, value.time, zone, true);
+  return instant ? { ...value, instant } : undefined;
+}
+
+function readableEvents(records: unknown[]): CustomEvent[] {
+  return records.map(readStoredEvent).filter(event => event !== undefined);
+}
+
 class StorageManager {
   getCatalogBirthplaces(): BirthplaceSelection[] {
     try {
@@ -220,7 +242,7 @@ class StorageManager {
 
   getCustomEvents(zone = namedTimeZone(this.getSettings().todayTimeZone)): CustomEvent[] {
     try {
-      return this.getStoredCustomEvents().filter(validStoredEvent).map(event => event.instant && !event.repeat
+      return readableEvents(this.getStoredCustomEvents()).map(event => event.instant && !event.repeat
         ? { ...event, ...dateTimeInZone(new Date(event.instant), zone) }
         : event);
     } catch (e) {
@@ -242,15 +264,16 @@ class StorageManager {
   // An incomplete export must never look like a successful backup.
   eventsForExport(): CustomEvent[] {
     const records = this.getStoredCustomEvents();
-    if (!records.every(validStoredEvent)) throw new TypeError('Unreadable personal event');
-    return records;
+    const events = readableEvents(records);
+    if (events.length !== records.length) throw new TypeError('Unreadable personal event');
+    return events;
   }
 
-  // Sharing only needs the selected raw record. Fail closed if its ID is
+  // Sharing only needs the selected record. Fail closed if its ID is
   // ambiguous, but leave unrelated damaged records alone.
   eventForSharing(id: string): CustomEvent | undefined {
     const matches = this.getStoredCustomEvents().filter(item => isRecord(item) && item.id === id);
-    return matches.length === 1 && validStoredEvent(matches[0]) ? matches[0] : undefined;
+    return matches.length === 1 ? readStoredEvent(matches[0]) : undefined;
   }
 
   // Read once per preview or confirmation. Keep unknown records and reserve
@@ -261,8 +284,8 @@ class StorageManager {
     for (const item of records) {
       if (isRecord(item) && typeof item.id === 'string') ids.add(item.id);
     }
-    const additions = select(records.filter(validStoredEvent), ids);
-    if (!additions.every(validStoredEvent)) throw new RangeError('Invalid personal event');
+    const additions = select(readableEvents(records), ids);
+    if (!additions.every(readStoredEvent)) throw new RangeError('Invalid personal event');
     if (commit && additions.length) {
       localStorage.setItem(LOCAL_EVENTS_KEY, JSON.stringify([...records, ...additions]));
     }
@@ -270,13 +293,14 @@ class StorageManager {
   }
 
   saveCustomEventSync(event: CustomEvent): void {
-    if (!validStoredEvent(event)) throw new RangeError('Invalid custom event');
+    const saved = readStoredEvent(event);
+    if (!saved) throw new RangeError('Invalid custom event');
     const list = this.getStoredCustomEvents();
     const idx = list.findIndex(e => isRecord(e) && e.id === event.id);
     if (idx >= 0) {
-      list[idx] = event;
+      list[idx] = saved;
     } else {
-      list.push(event);
+      list.push(saved);
     }
     localStorage.setItem(LOCAL_EVENTS_KEY, JSON.stringify(list));
   }

@@ -20,7 +20,7 @@ Engine and Android updates do not replace the [maintainer-certified PWA calendar
 
 The clickable tables open `AstrologyDetails.ts` popups using the parent's existing calculated columns and rendered table, so opening a popup performs no additional horoscope or pillar calculation. Big 3 sign, element and planet details come from the PWA's `Zodiac.ts` catalog. The popup watermarks use the calculated Sun sign or solar Year animal; an unavailable value produces no watermark. `AskAi.ts` opens a user-initiated Google AI-mode search; the astrology query includes the date and time with available signs/pillars and clash animals, with a static `(unspecified location)` note for Big 3 without exposing place names or coordinates.
 
-Built-in events come from the Schema v4 catalog `src/data/khmer-calendar-data-0.6.1.json`. The repository evaluates its rules on-device. Calendar cells and date details call the engine for lunar dates throughout **1800–2200**. Personal repeats use the app's `EventRepeat.ts` and their saved end date. On the Moha Sangkran arrival date, the title and header show the traditional arrival time from `newYearArrivals` or the engine's labeled estimate. The catalog contains 19 evidenced arrival times.
+Built-in events come from the Schema v4 catalog `src/data/khmer-calendar-data-0.6.2.json`. The repository evaluates its rules on-device. Calendar cells and date details call the engine for lunar dates throughout **1800–2200**. Personal repeats use the app's `EventRepeat.ts` and their saved end date. On the Moha Sangkran arrival date, the title and header show the traditional arrival time from `newYearArrivals` or the engine's labeled estimate. The catalog contains 19 evidenced arrival times.
 
 `RecurringEvents.ts` supplies the event ID and rule defaults when it reads the catalog. `CatalogEvaluator` in `EventRepository.ts` compiles the rules once. For each Gregorian year, it checks the surrounding two years on either side and any other anchor year whose override moves an occurrence into the requested year.
 
@@ -44,14 +44,14 @@ All nine event-detail popups show the note's Khmer or English paragraph once in 
 
 A holiday inherits its annual calendar's sources unless it supplies its own. The four April cancellations retain references to the original 2020 holiday calendar (No. 112) and the compensation decree (No. 101). The five August holidays cite No. 101. Without a public note, active holidays show their localized government citation, and matched cancellations show a cancellation message with the available citation. The 2018 National Day of Remembrance cites No. 19 and 2024 Peace Day cites No. 01. The catalog includes 72 sources, including 29 government records.
 
-PWA **0.16.0.0** bundles the catalog and knowledge companion from Khmer Calendar Manager **0.6.1**, workspace revision **40** (`497c7de`), for offline use. Across 1800–2200, all 30,605 catalog occurrences matched Manager's preview on date, event identity, Khmer and English titles, holiday status, date basis and source IDs. These comprise 30,319 observances and 286 holidays. The shared note matched on exactly nine dates. The PWA also generated 19,839 Buddhist holy days from the engine, for a total of 50,444 displayed occurrences.
+PWA **0.17.1.0** bundles the catalog and knowledge companion from Khmer Calendar Manager **0.6.2**, workspace revision **41** (`9b02c36`), for offline use. Across 1800–2200, all 30,605 catalog occurrences matched Manager's preview on date, event identity, Khmer and English titles, holiday status, date basis and source IDs. These comprise 30,319 observances and 286 holidays. The shared note matched on exactly nine dates. The PWA also generated 19,839 Buddhist holy days from the engine, for a total of 50,444 displayed occurrences.
 
-PWA 0.17.1 keeps the catalog from `497c7de` and uses the corrected Manager 0.6.1 knowledge file from `ee43436`, including the Khmer spelling of `បាញ់ចានឿក` in the Winter Solstice Festival summary.
+The Winter Solstice Festival summary uses the corrected Khmer spelling `បាញ់ចានឿក`.
 
 | Bundled file | Records | UTF-8 bytes | SHA-256 |
 | --- | ---: | ---: | --- |
-| `src/data/khmer-calendar-data-0.6.1.json` | 142 events, 2 shared holiday notes | 135,353 | `60fb4e956dc5d574daae4271205b355de523607e12a27b22224c726efee550ee` |
-| `src/data/event-knowledge.json` | 142 event entries + 1 holiday article | 117,041 | `e18a22b51312835790e3a6f628f1b6bfc2afd85bd8bb767f9749cdc664d1bbe3` |
+| `src/data/khmer-calendar-data-0.6.2.json` | 142 events, 2 shared holiday notes | 135,353 | `7065a5890109cc34012cfc117e2975bd2b39dcacb38791500c81a421d5801106` |
+| `src/data/event-knowledge.json` | 142 event entries + 1 holiday article | 117,041 | `2c46f23c518db648d9134353d2f131ebff65ba9fc99d2adae7c3e248b5876057` |
 
 ## Updating the event catalog
 

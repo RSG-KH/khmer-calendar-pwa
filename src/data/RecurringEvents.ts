@@ -1,7 +1,7 @@
 // Copyright (c) 2026 RSG-KH | Apache-2.0 License
 
 import { createRule, type RuleInput, type RecurrenceRule as EngineRecurrenceRule } from 'khmer-calendar-engine';
-import catalogData from './khmer-calendar-data-0.6.1.json';
+import catalogData from './khmer-calendar-data-0.6.2.json';
 import knowledgeData from './event-knowledge.json';
 import type { CalendarEvent } from './EventRepository';
 import { calendarEngine, KhmerCalendar, khmerNumber } from '../domain/KhmerCalendar';

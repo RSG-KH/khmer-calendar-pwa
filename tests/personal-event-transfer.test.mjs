@@ -46,6 +46,76 @@ test('export, preview and confirm a personal calendar without reminders, setting
   assert.deepEqual(await previewImport(backup, settings), { events: [], duplicates: 2, skipped: 0, warnings: 0 });
 });
 
+test('Android backup restores the original instant and all local dates across Mexico City rule changes', async () => {
+  const definition = (name, offset) => ['BEGIN:VTIMEZONE', 'TZID:' + name, 'BEGIN:DAYLIGHT',
+    'DTSTART:20270629T000000', 'TZOFFSETFROM:' + offset, 'TZOFFSETTO:' + offset, 'END:DAYLIGHT', 'END:VTIMEZONE'];
+  const event = (id, name, until) => ['BEGIN:VEVENT', 'UID:' + id + '@com.rsgkh.calendar',
+    'DTSTART;TZID=' + name + ':20270701T090000', 'SUMMARY:' + name,
+    ...(until ? ['RRULE:FREQ=WEEKLY;UNTIL=' + until] : []),
+    'BEGIN:VALARM', 'ACTION:DISPLAY', 'TRIGGER:-PT15M', 'DESCRIPTION:Meeting', 'END:VALARM', 'END:VEVENT'];
+  const mexico = 'America/Mexico_City', cambodia = 'Asia/Phnom_Penh';
+  const sender = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//RSG-KH//Khmer Calendar//EN', 'CALSCALE:GREGORIAN',
+    ...definition(mexico, '-0500'), ...definition(cambodia, '+0700'),
+    ...event('a45ea2a0-270d-46ec-82c8-b5d43eb3146d', mexico, '20270715T140000Z'),
+    ...event('3a58533d-1c3e-454d-86aa-2ce93b0a1914', mexico),
+    ...event('dfd94593-c1a7-45f6-8ca5-b0878debb286', cambodia, '20270715T020000Z'),
+    'END:VCALENDAR'].join('\r\n');
+  const preview = await previewImport(new File([sender], 'sender.ics'), settings);
+  assert.equal(preview.hasZoneConflict, true);
+  assert.equal(preview.skipped, 0);
+  assert.equal(preview.warnings, 3); // alarms, independently of the zone warning
+  const [weekly, single, control] = preview.events;
+  assert.equal(weekly.time, '09:00');
+  assert.equal(weekly.instant, '2027-07-01T15:00:00.000Z');
+  assert.equal(weekly.repeat.until, '2027-07-15');
+  assert.equal(single.instant, '2027-07-01T14:00:00.000Z');
+  assert.equal(single.time, '21:00');
+  assert.equal(commitImport(preview, settings), 3);
+  for (const series of [weekly, control]) {
+    const dates = EventRepository.forMonth(2027, 7).filter(row => row.seriesId === series.id).map(row => row.date);
+    assert.deepEqual(dates, ['2027-07-01', '2027-07-08', '2027-07-15']);
+  }
+  const backup = exportEvents(settings).file;
+  save([]);
+  const restored = await previewImport(backup, settings);
+  assert.ok(!restored.hasZoneConflict);
+  assert.deepEqual(restored.events, preview.events);
+});
+
+test('a shifted 1920 Phnom Penh occurrence stays exact when shared alone or in a series', async () => {
+  const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Test//EN', 'BEGIN:VEVENT',
+    'UID:46d91f0b-1a9f-471b-a1f5-1f54f1d485de@com.rsgkh.calendar', 'SUMMARY:Shift',
+    'DTSTART;TZID=Asia/Phnom_Penh:19200401T000500', 'RRULE:FREQ=WEEKLY;UNTIL=19200414T170500Z',
+    'RDATE:19200331T172256Z', 'END:VEVENT', 'END:VCALENDAR'];
+  const preview = await previewImport(new File([lines.join('\r\n')], 'historic.ics'), settings);
+  assert.equal(commitImport(preview, settings), 1);
+  const item = preview.events[0];
+  const occurrences = EventRepository.forMonth(1920, 4).filter(row => row.seriesId === item.id);
+  assert.deepEqual(occurrences.map(row => row.time), ['00:22', '00:05', '00:05']);
+  const occurrence = shareEventFile(occurrences[0], false, settings);
+  const series = shareEventFile(occurrences[0], true, settings);
+  assert.ok((await occurrence.text()).includes('DTSTART;TZID="+06:42:04":19200401T000500'));
+  save([]);
+  assert.deepEqual((await previewImport(series, settings)).events, [item]);
+  const shared = await previewImport(occurrence, settings);
+  assert.equal(shared.events[0].instant, '1920-03-31T17:22:56.000Z');
+  assert.equal(shared.events[0].sourceTimeZone, '+06:42:04');
+  assert.equal(commitImport(shared, settings), 1);
+  const backup = exportEvents(settings).file;
+  save([]);
+  assert.deepEqual((await previewImport(backup, settings)).events, shared.events);
+});
+
+test('damaged numeric intervals never truncate during backup', () => {
+  for (const interval of [2.75, '2', Number.MAX_SAFE_INTEGER + 1]) {
+    for (const frequency of ['days', 'weekly']) {
+      save([first, { ...second, repeat: { frequency, interval, until: '2026-10-10', timeZone: 'UTC' } }]);
+      assert.deepEqual(Storage.getCustomEvents(), [first]);
+      assert.throws(() => exportEvents(settings), TransferStorageError);
+    }
+  }
+});
+
 test('a real 09:00 appointment and an otherwise identical all-day event survive a restore', async () => {
   for (const repeat of [{}, { repeat: { frequency: 'yearly', until: '2029-09-10', timeZone: 'Asia/Phnom_Penh' } }]) {
     const allDay = { ...first, ...repeat };
@@ -178,6 +248,20 @@ test('successive imports cannot leave the calendar above the export count limit'
   await assert.rejects(previewImport(incoming, settings), TransferLimitError);
   assert.throws(() => commitImport(preview, settings), TransferLimitError);
   assert.equal(records.get(key), before);
+});
+
+test('new and revised historical one-offs remain exportable in another display zone', async () => {
+  const date = '1880-12-20', time = '09:00';
+  for (const existing of [undefined, second]) {
+    const edited = editedEventTime(existing, date, time, 'Europe/Paris');
+    assert.equal(edited.sourceTimeZone, 'Europe/Paris');
+    assert.equal(edited.instant, '1880-12-20T08:50:39.000Z');
+    save([{ ...second, date, time, ...edited }]);
+    const backup = exportEvents(settings).file;
+    save([]);
+    assert.equal((await previewImport(backup, settings)).events[0].instant, edited.instant);
+  }
+  assert.equal(editedEventTime(undefined, '1800-01-01', '01:00', 'Asia/Tokyo').sourceTimeZone, 'Asia/Tokyo');
 });
 
 test('ending a historical series and editing its title keep the exact instant exportable', async () => {

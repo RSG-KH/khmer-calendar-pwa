@@ -995,6 +995,18 @@
     "en": "Time and location",
     "km": "ម៉ោង និងទីតាំង"
   },
+  "personal_transfer.zone_conflict": {
+    "km": "ឯកសារនេះ និងឧបករណ៍របស់អ្នកប្រើច្បាប់តំបន់ម៉ោងខុសគ្នា។ សូមពិនិត្យកាលវិភាគ និងព្រឹត្តិការណ៍ដែលមិនគាំទ្រ។",
+    "en": "This file and your device use different time zone rules. Check the schedules and any unsupported events."
+  },
+  "personal_transfer.first_occurrence": {
+    "km": "លើកដំបូង · {start}",
+    "en": "First occurrence · {start}"
+  },
+  "personal_transfer.usual_time": {
+    "km": "ម៉ោងធម្មតា · {time}",
+    "en": "Usual time · {time}"
+  },
   "personal_transfer.title": {
     "km": "នាំចូល និងនាំចេញ",
     "en": "Import & Export"

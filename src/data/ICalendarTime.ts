@@ -1,6 +1,7 @@
 // Copyright (c) 2026 RSG-KH | Apache-2.0 License
 
-import { dateTimeInZone, isSupportedDate, zonedEventInstant } from '../domain/DateTime';
+import { fixedOffsetMs, isSupportedDate, zonedEventInstant } from '../domain/DateTime';
+import type { SavedZone } from './ICalendarBackup';
 
 export class CalendarLimitError extends Error {}
 
@@ -30,18 +31,27 @@ export function parseTimestamp(value: string, boundary = false) {
   return { date, time, seconds: Number(value.slice(13, 15)), utc: /Z$/i.test(value) };
 }
 
-type Transition = { at: number; from: number; to: number };
+export type Transition = { at: number; from: number; to: number };
 
 // Intl provides local offsets but no transition list on older browsers. Probe in
 // short steps, bisect a changed offset to the second, and share each year's
 // work across COUNT, DST-gap additions and VTIMEZONE generation for this file.
 export class CalendarZone {
   private years = new Map<number, Transition[]>();
-  private formatter: Intl.DateTimeFormat;
+  private formatter?: Intl.DateTimeFormat;
+  private fixed?: number;
 
-  constructor(readonly name: string, private budget: { years: number; dates: number; additions: number }) {
-    check(/^(?:[a-z][a-z0-9_+./-]{0,99}|[+-]\d\d:\d\d)$/i.test(name));
-    this.formatter = new Intl.DateTimeFormat('en', { timeZone: name, timeZoneName: 'longOffset', year: 'numeric' });
+  constructor(readonly name: string, private budget: { years: number; dates: number; additions: number },
+    readonly saved?: SavedZone) {
+    this.fixed = fixedOffsetMs(name);
+    if (this.fixed === undefined && !saved) {
+      check(/^[a-z][a-z0-9_+./-]{0,99}$/i.test(name));
+      this.formatter = new Intl.DateTimeFormat('en', { timeZone: name, timeZoneName: 'longOffset', year: 'numeric' });
+    }
+  }
+
+  withRules(saved: SavedZone) {
+    return new CalendarZone(this.name, this.budget, saved);
   }
 
   // Distinct transition years alone don't bound CPU work. Many records can
@@ -53,21 +63,20 @@ export class CalendarZone {
   }
 
   offset(ms: number): number {
-    const value = this.formatter.formatToParts(ms).find(p => p.type === 'timeZoneName')!.value;
+    if (this.fixed !== undefined) return this.fixed;
+    if (this.saved) return this.saved.offset(ms);
+    const value = this.formatter!.formatToParts(ms).find(p => p.type === 'timeZoneName')!.value;
     if (value === 'GMT') return 0;
     const match = /^GMT([+-])(\d\d):(\d\d)(?::(\d\d))?$/.exec(value);
     check(match);
     return (match[1] === '-' ? -1 : 1) * (Number(match[2]) * 3600 + Number(match[3]) * 60 + Number(match[4] ?? 0)) * 1000;
   }
 
-  // Reuse the app's fold and gap policy. Some historical offsets include
-  // seconds, so align those instants with the civil minute used by the app.
   instant(date: string, time: string, shiftGap = false): number {
+    if (this.saved) return this.saved.instant(civil(date, time), shiftGap);
     const result = zonedEventInstant(date, time, this.name, shiftGap);
     check(result);
-    const ms = Date.parse(result);
-    const offset = this.offset(ms);
-    return offset % 60_000 === 0 ? ms : ms - ((offset % 60_000) + 60_000) % 60_000;
+    return Date.parse(result);
   }
 
   laterFold(date: string, time: string, seconds: number): number {
@@ -105,6 +114,13 @@ export class CalendarZone {
 
   *changes(first: number, last: number) {
     if (this.name === 'UTC' || /^[+-]/.test(this.name)) return;
+    if (this.saved) {
+      for (const change of this.saved.changes(first, last)) {
+        this.checkDates(1);
+        yield change;
+      }
+      return;
+    }
     const firstYear = new Date(first).getUTCFullYear();
     const lastYear = new Date(last).getUTCFullYear();
     this.checkDates(lastYear - firstYear + 1);
@@ -148,7 +164,7 @@ export function localEnd(value: string, zone: CalendarZone, time?: string) {
   check(time);
   const end = parseTimestamp(value, true);
   const limit = civil(end.date, end.time) + 1000 * end.seconds;
-  const day = end.utc ? dateTimeInZone(new Date(limit), zone.name).date : end.date;
+  const day = end.utc ? isoDay(limit + zone.offset(limit)) : end.date;
   const candidate = end.utc ? zone.instant(day, time, true) : civil(day, time);
   return candidate <= limit ? day : isoDay(civil(day) - DAY);
 }

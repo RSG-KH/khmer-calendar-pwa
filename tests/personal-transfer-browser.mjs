@@ -73,6 +73,33 @@ async function check(language, dir) {
     await click('.transfer-close');
 
     const fixture = path.join(dir, 'sample.ics');
+    // The first Brussels occurrence is shifted by the spring clock change.
+    await writeFile(fixture, ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Test//EN', 'BEGIN:VEVENT',
+      'UID:46d91f0b-1a9f-471b-a1f5-1f54f1d485de@com.rsgkh.calendar', 'DTSTAMP:20260101T000000Z',
+      'SUMMARY:Shift', 'DTSTART;TZID=Europe/Brussels:20270328T023000',
+      'RRULE:FREQ=WEEKLY;UNTIL=20270411T003000Z', 'RDATE:20270328T013000Z',
+      'END:VEVENT', 'END:VCALENDAR', ''].join('\r\n'));
+    const gap = await pick(fixture);
+    assert.match(gap, km ? /លើកដំបូង · ២៨ មីនា ២០២៧ · 03:30/ : /First occurrence · Mar 28, 2027 · 03:30/);
+    assert.match(gap, km ? /ម៉ោងធម្មតា · 02:30/ : /Usual time · 02:30/);
+    await capture('shifted-start');
+    await click('.transfer-close');
+
+    // An older Android restore carries Mexico City's former UTC−05 summer rules.
+    await writeFile(fixture, ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//RSG-KH//Khmer Calendar//EN',
+      'CALSCALE:GREGORIAN', 'BEGIN:VTIMEZONE', 'TZID:America/Mexico_City', 'BEGIN:DAYLIGHT',
+      'DTSTART:20270629T000000', 'TZOFFSETFROM:-0500', 'TZOFFSETTO:-0500', 'END:DAYLIGHT', 'END:VTIMEZONE',
+      'BEGIN:VEVENT', 'UID:a45ea2a0-270d-46ec-82c8-b5d43eb3146d@com.rsgkh.calendar', 'DTSTAMP:20261222T022405Z',
+      'DTSTART;TZID=America/Mexico_City:20270701T090000', 'SUMMARY:Mexico weekly', 'RRULE:FREQ=WEEKLY;UNTIL=20270715T140000Z',
+      'END:VEVENT', 'END:VCALENDAR', ''].join('\r\n'));
+    const conflict = await pick(fixture);
+    const zoneWarning = km ? /ច្បាប់តំបន់ម៉ោងខុសគ្នា/ : /different time zone rules/;
+    assert.match(conflict, zoneWarning);
+    assert.match(conflict, km ? /១៥ កក្កដា ២០២៧/ : /Jul 15, 2027/);
+    assert.doesNotMatch(conflict, km ? /ម៉ោងធម្មតា/ : /Usual time/);
+    await capture('zone-conflict');
+    await click('.transfer-close');
+
     const entry = (id, start, title, extras) => ['BEGIN:VEVENT', 'UID:' + id + '@example.org', 'DTSTART' + start,
       'SUMMARY:' + title, ...extras, 'END:VEVENT'];
     await writeFile(fixture, ['BEGIN:VCALENDAR', 'VERSION:2.0',
@@ -82,6 +109,7 @@ async function check(language, dir) {
       ...entry(3, ':' + year + '1201T100000Z', 'Unsupported', ['RRULE:FREQ=MONTHLY']),
       'END:VCALENDAR', ''].join('\r\n'));
     const preview = await pick(fixture);
+    assert.doesNotMatch(preview, zoneWarning);
     assert.match(preview, km ? /មិនគាំទ្រ · ១/ : /Unsupported · 1/);
     assert.equal((await events()).length, 0);
     await capture('preview');

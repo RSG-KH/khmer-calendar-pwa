@@ -2,10 +2,11 @@
 
 import { md5 } from '@noble/hashes/legacy.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
-import { DEFAULT_EVENT_TIME, dateTimeInZone, isSupportedDate, namedTimeZone, zonedEventInstant } from '../domain/DateTime';
+import { DEFAULT_EVENT_TIME, canWriteUtc, dateTimeInZone, isSupportedDate, namedTimeZone, zonedEventInstant } from '../domain/DateTime';
 import { repeatDates, validRepeat } from '../domain/EventRepeat';
 import type { CustomEvent } from './Storage';
 import { type CalendarField, one, readRule, writeRule } from './ICalendarRecurrence';
+import { CalendarBackup } from './ICalendarBackup';
 import {
   CalendarLimitError, CalendarZone, calendarZones, check, civil, compactDate, DAY, isoDay, parseDate,
   parseTimestamp, stamp, utcStamp
@@ -15,7 +16,7 @@ export { CalendarLimitError };
 export const MAX_CALENDAR_BYTES = 5 * 1024 * 1024;
 export const MAX_CALENDAR_EVENTS = 2000;
 export const MAX_TRANSFER_EVENTS = 24_000;
-export interface CalendarImport { events: CustomEvent[]; skipped: number; warnings: number }
+export interface CalendarImport { events: CustomEvent[]; skipped: number; warnings: number; hasZoneConflict?: boolean }
 
 const uidSuffix = '@com.rsgkh.calendar';
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
@@ -88,12 +89,13 @@ function property(line: string): CalendarField {
   throw new RangeError('Malformed calendar field');
 }
 
-function timestamp(field: CalendarField, defaultZone: CalendarZone, zones: ZoneLookup, allowGap = false) {
+function timestamp(field: CalendarField, defaultZone: CalendarZone, zones: ZoneLookup, allowGap = false, backup?: CalendarBackup) {
   check((field.params.get('VALUE') ?? 'DATE-TIME').toUpperCase() === 'DATE-TIME');
   const { date, time, seconds, utc } = parseTimestamp(field.value);
   const name = field.params.get('TZID');
   check(!utc || name === undefined);
-  const zone = utc ? zones('UTC') : name === undefined ? defaultZone : zones(name.replace(/^\//, ''));
+  const current = utc ? zones('UTC') : name === undefined ? defaultZone : zones(name.replace(/^\//, ''));
+  const zone = backup && name !== undefined ? backup.source(current) : current;
   const ms = zone.instant(date, time, allowGap) + seconds * 1000;
   return { date, time, zone, ms, seconds, utc };
 }
@@ -127,7 +129,7 @@ function visibleSeries(event: CustomEvent, zone: CalendarZone, display: Calendar
   return dates.some(d => isSupportedDate(dateTimeInZone(new Date(zone.instant(d, event.time!, true)), display.name).date));
 }
 
-function parseEvent(fields: CalendarField[], display: CalendarZone, zones: ZoneLookup, alarm: boolean) {
+function parseEvent(fields: CalendarField[], display: CalendarZone, zones: ZoneLookup, alarm: boolean, backup: CalendarBackup) {
   const summary = one(fields, 'SUMMARY');
   const start = one(fields, 'DTSTART');
   check(summary && start && !one(fields, 'EXRULE'));
@@ -139,6 +141,7 @@ function parseEvent(fields: CalendarField[], display: CalendarZone, zones: ZoneL
   const uid = uidField && text(uidField);
   const candidate = uid?.endsWith(uidSuffix) ? uid.slice(0, -uidSuffix.length) : undefined;
   const appId = candidate && uuid.test(candidate) ? candidate : undefined;
+  const own = !!appId && backup.own;
   const rule = one(fields, 'RRULE');
   const series = !!rule;
   check(uid === undefined ? !series : uid.length > 0 && uid.length <= 1024);
@@ -166,15 +169,22 @@ function parseEvent(fields: CalendarField[], display: CalendarZone, zones: ZoneL
     const allowGap = !!appId && start.params.has('TZID') && !!rule && /(?:^|;)UNTIL=/i.test(rule.value) &&
       fields.some(f => f.name === 'RDATE') && !originalZone && !fold && !fields.some(f =>
         f.name === 'X-KHMER-ALL-DAY' || f.name === 'X-KHMER-DATE-ZONE' || f.name === 'X-KHMER-PWA-ROUNDED-ANCHOR');
-    const anchor = timestamp(start, display, zones, allowGap);
+    const anchor = timestamp(start, display, zones, allowGap, own ? backup : undefined);
     check(anchor.seconds === 0);
     zone = anchor.zone;
     let ms = anchor.ms;
     if (originalZone) {
       check(anchor.utc && !series);
-      const source = zones(originalZone.value);
-      const local = dateTimeInZone(new Date(ms), source.name);
-      check(source.laterFold(local.date, local.time, source.offset(ms) / 1000) === ms);
+      try {
+        const source = zones(originalZone.value);
+        const local = dateTimeInZone(new Date(ms), source.name);
+        check(source.laterFold(local.date, local.time, source.offset(ms) / 1000) === ms);
+      } catch (error) {
+        // A later-fold appointment is already unambiguous in UTC. New
+        // rules can remove the original overlap without changing that instant.
+        if (!own || !(error instanceof RangeError)) throw error;
+        backup.hasZoneConflict = true;
+      }
     }
     if (fold) {
       check(series && /^-?\d+$/.test(fold.value));
@@ -193,11 +203,33 @@ function parseEvent(fields: CalendarField[], display: CalendarZone, zones: ZoneL
     delete event.instant;
   }
   const rounded = one(fields, 'X-KHMER-PWA-ROUNDED-ANCHOR');
-  if (rounded) {
-    check(rounded.value === 'TRUE' && repeat && event.instant && Date.parse(event.instant) % 60_000 !== 0);
-    event.instant = new Date(Math.ceil(Date.parse(event.instant) / 60_000) * 60_000).toISOString();
-  }
+  if (rounded) check(rounded.value === 'TRUE' && repeat && event.instant && Date.parse(event.instant) % 60_000 !== 0);
   if (event.instant) {
+    const ms = Date.parse(event.instant);
+    if (zone.saved) {
+      // Validate the series in its original rules first. Then keep the
+      // complete civil schedule under the recipient's rules. A one-off
+      // retains its exact instant, including the original side of a fold.
+      const current = zones(zone.name);
+      const end = repeat ? zone.instant(repeat.until, event.time!, true) : ms;
+      if (zone.saved.differsFrom(current, ms, end) || (fold && current.instant(event.date, event.time!, true) === ms)) {
+        backup.hasZoneConflict = true;
+      }
+      if (repeat && ms + current.offset(ms) !== civil(event.date, event.time)) {
+        const adjusted = current.instant(event.date, event.time!, true);
+        if (adjusted !== ms) {
+          event.instant = new Date(adjusted).toISOString();
+          backup.hasZoneConflict = true;
+        }
+      }
+      // An old offset with seconds may no longer correspond to a local
+      // whole minute. Keep the saved fixed offset for the next export.
+      zone = !repeat && !canWriteUtc(ms) && zone.offset(ms) !== current.offset(ms)
+        ? zones(offsetId(zone.offset(ms))) : current;
+    }
+    if (rounded && Date.parse(event.instant) === ms) {
+      event.instant = new Date(Math.ceil(ms / 60_000) * 60_000).toISOString();
+    }
     const local = dateTimeInZone(new Date(event.instant), display.name);
     check(isSupportedDate(local.date) || (repeat && visibleSeries(event, zone, display)));
     if (!repeat) {
@@ -209,10 +241,6 @@ function parseEvent(fields: CalendarField[], display: CalendarZone, zones: ZoneL
   }
   event.id = uid ? appId ?? foreignId(uid) : pwaId(JSON.stringify([title, notes, event.instant ?? event.date]));
   return event;
-}
-
-function canWriteUtc(instant: number) {
-  return instant % 60_000 === 0 && isSupportedDate(isoDay(instant));
 }
 
 function unfold(bytes: Uint8Array) {
@@ -235,10 +263,19 @@ function readPart(bytes: Uint8Array, zones: ZoneLookup, display: CalendarZone, e
   const stack: string[] = [];
   const candidates: Candidate[] = [];
   const partUids = new Set<string>();
+  const backup = new CalendarBackup();
+  let definition: string[] | undefined;
+  let hasProduct = false;
   let finished = false, cancelled = false, count = 0;
   let fields: CalendarField[] = [];
   let invalid = false, alarm = false, size = 0, lines = 0;
   for (const [line] of unfold(bytes).matchAll(/[^\r\n]+/g)) {
+    if (definition) {
+      if (stack.length === 2 && /^END:VTIMEZONE$/i.test(line)) {
+        backup.add(definition);
+        definition = undefined;
+      } else if (definition.length <= 1 + 5 * 2048) definition.push(line);
+    }
     const begin = /^BEGIN:/i.test(line);
     if (begin || /^END:/i.test(line)) {
       check(line.length <= 80);
@@ -246,7 +283,10 @@ function readPart(bytes: Uint8Array, zones: ZoneLookup, display: CalendarZone, e
       check(/^[\w-]+$/.test(component));
       if (begin) {
         check(!finished && stack.length < 8 && (component === 'VCALENDAR') === (stack.length === 0));
-        if (component === 'VEVENT') {
+        if (component === 'VTIMEZONE' && stack.length === 1 && backup.own) {
+          check(!count);
+          definition = [];
+        } else if (component === 'VEVENT') {
           check(stack.length === 1);
           if (++count > MAX_CALENDAR_EVENTS || count > remaining) throw new CalendarLimitError('Too many calendar entries');
           fields = [];
@@ -267,7 +307,7 @@ function readPart(bytes: Uint8Array, zones: ZoneLookup, display: CalendarZone, e
             for (const uid of uids) excluded.add(uid);
           } else if (!invalid) {
             try {
-              const event = parseEvent(fields, display, zones, alarm);
+              const event = parseEvent(fields, display, zones, alarm, backup);
               const warning = alarm || fields.some(f => lost.has(f.name) ||
                 (event.time && (f.name === 'DTEND' || f.name === 'DURATION')));
               candidates.push({ event, uid: uids[0], warning });
@@ -275,6 +315,8 @@ function readPart(bytes: Uint8Array, zones: ZoneLookup, display: CalendarZone, e
               // An unsupported item must neither hide valid neighbors nor
               // suppress a file-wide limit or an unexpected implementation error.
               if (!(error instanceof RangeError)) throw error;
+              if (backup.own && uids.some(uid => uid.endsWith(uidSuffix) && uuid.test(uid.slice(0, -uidSuffix.length))) &&
+                  fields.some(f => f.name === 'DTSTART' && f.params.has('TZID'))) backup.hasZoneConflict = true;
             }
           }
         }
@@ -286,15 +328,22 @@ function readPart(bytes: Uint8Array, zones: ZoneLookup, display: CalendarZone, e
       if (stack.length !== 2 || (invalid && !/^(?:UID|RECURRENCE-ID|STATUS)[;:]/i.test(line))) continue;
       try { fields.push(property(line)); } catch { invalid = true; }
     } else if (stack.length === 1) {
+      if (!/^(?:VERSION|CALSCALE|METHOD|PRODID)(?=[;:\s]|$)/i.test(line)) continue;
       const field = property(line);
+      if (field.name === 'PRODID') {
+        check(!hasProduct);
+        hasProduct = true;
+        backup.own = /^-\/\/RSG-KH\/\/Khmer Calendar(?: PWA)?\/\/EN$/.test(field.value);
+        if (backup.own) check(!count);
+      }
       if (field.name === 'VERSION') check(field.value === '2.0');
       if (field.name === 'CALSCALE') check(field.value.toUpperCase() === 'GREGORIAN');
-      if (field.name === 'METHOD' && field.value.toUpperCase() === 'CANCEL') cancelled = true;
+      if (field.name === 'METHOD' && field.value.trim().toUpperCase() === 'CANCEL') cancelled = true;
     } else check(stack.length);
   }
   check(finished && !stack.length);
   if (cancelled) for (const uid of partUids) excluded.add(uid);
-  return { candidates: cancelled ? [] : candidates, count };
+  return { candidates: cancelled ? [] : candidates, count, hasZoneConflict: !cancelled && backup.hasZoneConflict };
 }
 
 export function readCalendars(parts: readonly Uint8Array[], defaultZone: string): CalendarImport {
@@ -302,15 +351,17 @@ export function readCalendars(parts: readonly Uint8Array[], defaultZone: string)
   const display = zones(defaultZone);
   const candidates: Candidate[] = [];
   const excluded = new Set<string>();
-  let count = 0;
+  let count = 0, hasZoneConflict = false;
   for (const part of parts) {
     const parsed = readPart(part, zones, display, excluded, MAX_TRANSFER_EVENTS - count);
     count += parsed.count;
+    if (parsed.hasZoneConflict) hasZoneConflict = true;
     candidates.push(...parsed.candidates);
   }
   // A detached override or cancellation can be in a different archive part.
   const accepted = candidates.filter(c => !c.uid || !excluded.has(c.uid));
-  return { events: accepted.map(c => c.event), skipped: count - accepted.length, warnings: accepted.filter(c => c.warning).length };
+  return { events: accepted.map(c => c.event), skipped: count - accepted.length, warnings: accepted.filter(c => c.warning).length,
+    ...(hasZoneConflict ? { hasZoneConflict: true } : {}) };
 }
 
 export function readCalendar(bytes: Uint8Array, defaultZone: string): CalendarImport {
@@ -326,6 +377,11 @@ function zoneOffset(ms: number) {
   const seconds = Math.abs(ms) / 1000;
   const two = (n: number) => String(Math.floor(n)).padStart(2, '0');
   return (ms < 0 ? '-' : '+') + two(seconds / 3600) + two(seconds / 60 % 60) + (seconds % 60 ? two(seconds % 60) : '');
+}
+
+function offsetId(ms: number) {
+  return zoneOffset(ms).replace(/([+-]\d\d)(\d\d)(\d\d)?/, (_, hours, minutes, seconds) =>
+    hours + ':' + minutes + (seconds ? ':' + seconds : ''));
 }
 
 function writeZone(zone: CalendarZone, first: number, last: number, line: (s: string) => void) {
@@ -401,6 +457,17 @@ export function writeCalendar(events: readonly CustomEvent[], defaultZone: strin
       instant = exact;
       event = { ...event, instant: new Date(exact).toISOString() };
       rounded = true;
+    }
+    if (!event.repeat && (instant + zone.offset(instant)) % 60_000 !== 0) {
+      // Sharing a shifted occurrence can leave seconds in the local clock.
+      // Encode the same instant at its exact pre-transition offset, which
+      // gives a valid whole-minute DTSTART even for historical gaps.
+      for (const { at, from, to } of zone.changes(instant - DAY, instant)) {
+        if (instant < at + to - from && (instant + from) % 60_000 === 0) {
+          zone = zones(offsetId(from));
+          break;
+        }
+      }
     }
     const actualWall = instant + zone.offset(instant);
     const wall = event.repeat ? civil(event.date, time) : actualWall;

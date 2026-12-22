@@ -19,7 +19,8 @@ const iso = (value: number) => new Date(value).toISOString().slice(0, 10);
 export function validRepeat(start: string, repeat: EventRepeat): boolean {
   return isSupportedDate(start) && isSupportedDate(repeat.until) && repeat.until >= start
     && ['days', 'weekly', 'monthly', 'yearly'].includes(repeat.frequency)
-    && (repeat.frequency !== 'days' || (Number.isSafeInteger(repeat.interval) && repeat.interval! > 0));
+    && (repeat.frequency !== 'days' && repeat.interval === undefined ||
+        Number.isSafeInteger(repeat.interval) && repeat.interval! > 0);
 }
 
 /** Work in civil dates and always advance from the original anchor, never a fallback. */

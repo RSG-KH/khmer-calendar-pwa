@@ -3,7 +3,7 @@
 import type { CalendarEvent } from '../data/EventRepository';
 import type { CustomEvent } from '../data/Storage';
 import { CalendarWords, L } from '../data/i18n';
-import { TodayTimeZone, dateTimeInZone, eventInstant, localOffsetLabel } from '../domain/DateTime';
+import { TodayTimeZone, canWriteUtc, dateTimeInZone, eventInstant, localOffsetLabel, namedTimeZone } from '../domain/DateTime';
 
 // Keep the exact instant for text-only edits and when ending a series. Some
 // historic offsets contain seconds which the editor's HH:mm cannot represent.
@@ -16,7 +16,9 @@ export function editedEventTime(existing: CustomEvent | undefined, date: string,
     return { instant: existing.instant, sourceTimeZone: repeat ? undefined : source };
   }
   // A new series follows the wall time in its own zone.
-  return { instant: eventInstant(date, time, repeat?.timeZone ?? zone) };
+  const instant = eventInstant(date, time, repeat?.timeZone ?? zone);
+  if (instant && !repeat && !canWriteUtc(Date.parse(instant))) return { instant, sourceTimeZone: namedTimeZone(zone) };
+  return { instant };
 }
 
 export interface EventTimeRow {

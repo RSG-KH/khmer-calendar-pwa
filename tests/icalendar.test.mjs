@@ -284,6 +284,8 @@ test('historical PWA anchors and folded RDATEs round-trip across the full date r
   const item = { ...base, date, instant: zonedEventInstant(date, base.time, zone),
     repeat: { frequency: 'monthly', timeZone: zone, until: '2200-12-31', includeThirty: true, includeFebruary: true } };
   assert.deepEqual(roundTrip(item), item);
+  const legacy = { ...item, instant: '1800-01-31T02:33:00.000Z' };
+  assert.deepEqual(readCalendar(writeCalendar([legacy], zone), zone), { events: [legacy], skipped: 0, warnings: 0 });
   assert.equal(decode(writeCalendar([item], zone)).match(/\r\nRDATE:/g).length, 41);
 });
 
@@ -319,6 +321,64 @@ test('UTC UNTIL resolves in the original zone and respects a one-second cutoff',
   const late = readCalendar(encode(calendar(timed('RRULE:FREQ=DAILY;UNTIL=22010101T013000Z',
     'DTSTART;TZID=America/New_York:22001231T203000'))), 'America/New_York');
   assert.equal(late.events[0].repeat.until, '2200-12-31');
+});
+
+test('only app files with a matching UID can use a saved zone definition', () => {
+  const definition = ['BEGIN:VTIMEZONE', 'TZID:Asia/Phnom_Penh', 'BEGIN:STANDARD', 'DTSTART:20270101T000000',
+    'TZOFFSETFROM:+0600', 'TZOFFSETTO:+0600', 'END:STANDARD', 'END:VTIMEZONE', ''].join('\n');
+  const header = 'PRODID:-//RSG-KH//Khmer Calendar PWA//EN\n';
+  const body = timed('', 'DTSTART;TZID=Asia/Phnom_Penh:20270103T090000', uuid + '@com.rsgkh.calendar');
+  const file = header + definition + body;
+  assert.equal(read(file).events[0].instant, '2027-01-03T03:00:00.000Z');
+  for (const foreign of [file.replace(header, ''), file.replace(uuid, 'foreign'), file.replace('PWA', 'Other')]) {
+    const result = read(foreign);
+    assert.equal(result.events[0].instant, '2027-01-03T02:00:00.000Z');
+    assert.ok(!result.hasZoneConflict);
+  }
+  for (const broken of [file.replace(definition, ''), header + definition + definition + body,
+    file.replace('+0600', '+1801'), file.replace('+0600', '+0560'), file.replace('20270101', '20270231'),
+    file.replace('20270101', '20270104'), file.replace('TZOFFSETTO:+0600', 'TZOFFSETTO:+0500'),
+    file.replace('END:STANDARD', 'RRULE:FREQ=YEARLY\nEND:STANDARD')]) {
+    const result = read(broken + timed());
+    assert.equal(result.hasZoneConflict, true);
+    assert.equal(result.skipped, 1);
+    assert.deepEqual(result.events, read(timed()).events);
+  }
+});
+
+test('old gap replacements and fold exclusions are validated against the sender schedule', () => {
+  const own = uuid + '@com.rsgkh.calendar';
+  const source = (from, date, entry) => ['PRODID:-//RSG-KH//Khmer Calendar//EN', 'BEGIN:VTIMEZONE',
+    'TZID:Asia/Phnom_Penh', 'BEGIN:STANDARD', 'DTSTART:20270301T000000', 'TZOFFSETFROM:' + from,
+    'TZOFFSETTO:' + from, 'END:STANDARD', 'BEGIN:DAYLIGHT', 'DTSTART:' + date, 'TZOFFSETFROM:' + from,
+    'TZOFFSETTO:+0700', 'END:DAYLIGHT', 'END:VTIMEZONE', entry].join('\n');
+  const start = 'DTSTART;TZID=Asia/Phnom_Penh:20270328T023000';
+  const rule = 'RRULE:FREQ=WEEKLY;UNTIL=20270410T193000Z\n';
+  const gap = source('+0600', '20270328T020000', timed(rule + 'RDATE:20270327T203000Z', start, own));
+  const fold = source('+0800', '20270328T030000', timed(rule +
+    'X-KHMER-OFFSET-SECONDS:25200\nEXDATE:20270327T183000Z\nRDATE:20270327T193000Z', start, own));
+  for (const calendar of [gap, fold]) {
+    const result = read(calendar);
+    assert.equal(result.skipped, 0);
+    assert.equal(result.hasZoneConflict, true);
+    assert.equal(result.events[0].instant, '2027-03-27T19:30:00.000Z');
+    assert.equal(result.events[0].repeat.until, '2027-04-11');
+    assert.deepEqual(roundTrip(result.events[0]), result.events[0]);
+    assert.equal(read(calendar.replace('RDATE:20270327', 'RDATE:20270326')).skipped, 1);
+  }
+  assert.equal(read(fold.replace('EXDATE:20270327', 'EXDATE:20270326')).skipped, 1);
+  assert.equal(read(gap.replace('20270410T193000Z', '20270410T192959Z')).skipped, 1);
+  const formerFold = read('PRODID:-//RSG-KH//Khmer Calendar//EN\n' +
+    timed('X-KHMER-TZID:Asia/Phnom_Penh', 'DTSTART:20270327T193000Z', own));
+  assert.equal(formerFold.events[0].instant, '2027-03-27T19:30:00.000Z');
+  assert.equal(formerFold.hasZoneConflict, true);
+});
+
+test('unknown calendar metadata cannot invalidate other entries or mask a cancellation', () => {
+  const header = 'X_CUSTOM:1\nX LEGACY:ignored\nX-BROKEN;PARAM:ignored\n';
+  assert.deepEqual(read(header + timed()), read(timed()));
+  assert.equal(read(header + 'METHOD;X-SOURCE=SYNC:CANCEL\n' + timed()).skipped, 1);
+  assert.throws(() => read('METHOD;BROKEN:CANCEL\n' + timed()));
 });
 
 test('detached cancellations and overrides exclude the whole affected UID in either order', () => {

@@ -21,6 +21,7 @@ export interface ImportPreview {
   duplicates: number;
   skipped: number;
   warnings: number;
+  hasZoneConflict?: boolean;
 }
 
 export const MAX_EVENTS_PER_YEAR = 12_000;

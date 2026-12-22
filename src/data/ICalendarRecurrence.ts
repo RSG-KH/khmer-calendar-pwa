@@ -155,6 +155,9 @@ export function readRule(fields: CalendarField[], event: CustomEvent, zone: Cale
   } else {
     rule.until = parts.has('COUNT') ? countedEnd(event, rule, zone, positive(parts.get('COUNT')!), actual)
       : localEnd(parts.get('UNTIL')!, zone, event.time);
+    // Both apps encode the inclusive local end at the scheduled hour.
+    // A conflicting definition must never silently remove the last date.
+    if (zone.saved) check(utcStamp(occurrence(event, zone, rule.until)) === parts.get('UNTIL'));
   }
   for (const [field, key] of [['X-KHMER-INCLUDE-THIRTY', 'includeThirty'], ['X-KHMER-INCLUDE-FEBRUARY', 'includeFebruary']] as const) {
     const flag = one(fields, field);

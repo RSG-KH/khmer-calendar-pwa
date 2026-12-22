@@ -75,9 +75,13 @@ function previewRow(event: CustomEvent, settings: AppSettings): string {
   const k = settings.language === 'km';
   const repeat = event.repeat;
   const zone = namedTimeZone(repeat?.timeZone ?? settings.todayTimeZone);
-  const start = event.instant && !repeat ? dateTimeInZone(new Date(event.instant), zone) : event;
+  const start = event.instant ? dateTimeInZone(new Date(event.instant), zone) : event;
   const date = repeatDateLabel(start.date, k);
   const when = start.time ? `${date} · ${start.time} · ${zone.replaceAll('_', ' ')}` : `${date} · ${L.text('event.all_day', k)}`;
+  // Only a shifted first occurrence needs separate labels for the two clocks.
+  const times = repeat && event.time && (start.date !== event.date || start.time !== event.time)
+    ? [L.text('personal_transfer.first_occurrence', k, { start: when }), L.text('personal_transfer.usual_time', k, { time: event.time })]
+    : [when];
   let schedule = '';
   if (repeat) {
     const interval = CalendarWords.number(repeat.interval ?? 1, k);
@@ -86,7 +90,7 @@ function previewRow(event: CustomEvent, settings: AppSettings): string {
       : k ? `រៀងរាល់ ${interval} ថ្ងៃ` : `Every ${interval} days`;
     schedule = `<p>${frequency} · ${L.text('repeat.end', k)} ${repeatDateLabel(repeat.until, k)}</p>`;
   }
-  return `<li><strong>${escapeHtml(event.title)}</strong><p>${escapeHtml(when)}</p>${schedule}</li>`;
+  return `<li><strong>${escapeHtml(event.title)}</strong>${times.map(line => `<p>${escapeHtml(line)}</p>`).join('')}${schedule}</li>`;
 }
 
 export function renderTransfer(container: HTMLElement, settings: AppSettings): () => void {
@@ -139,6 +143,7 @@ export function renderTransfer(container: HTMLElement, settings: AppSettings): (
         <p>${duplicateLabel(duplicates)}</p>
         <p>${k ? 'មិនគាំទ្រ' : 'Unsupported'} · ${number(skipped)}</p>
       </div>
+      ${preview.hasZoneConflict ? `<p>${L.text('personal_transfer.zone_conflict', k)}</p>` : ''}
       ${skipped || warnings ? `<p>${k ? 'កម្មវិធីរំលងលំនាំធ្វើឡើងវិញដែលមិនគាំទ្រ ហើយមិននាំចូលម៉ោងបញ្ចប់ ទីតាំង ឬការរំលឹកទេ។'
         : 'Unsupported repeats are skipped. End times, locations and reminders aren’t imported.'}</p>` : ''}
       ${warnings ? `<p>${k ? 'ព្រឹត្តិការណ៍ក្នុងឯកសារដែលបាត់ព័ត៌មានខ្លះ' : 'Events in this file with omitted details'} · ${number(warnings)}</p>` : ''}

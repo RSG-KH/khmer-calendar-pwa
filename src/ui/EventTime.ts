@@ -3,22 +3,31 @@
 import type { CalendarEvent } from '../data/EventRepository';
 import type { CustomEvent } from '../data/Storage';
 import { CalendarWords, L } from '../data/i18n';
-import { TodayTimeZone, canWriteUtc, dateTimeInZone, eventInstant, localOffsetLabel, namedTimeZone } from '../domain/DateTime';
+import { TodayTimeZone, dateTimeInZone, eventInstant, localOffsetLabel, namedTimeZone } from '../domain/DateTime';
+
+// Lists project one-offs into the display zone. Edit them in their own zone
+// when known. Older one-offs have only an instant and keep the displayed clock.
+export function eventEditorStart(existing: CustomEvent | undefined, preference: TodayTimeZone) {
+  const saved = existing?.time ? existing.repeat?.timeZone ?? existing.sourceTimeZone : undefined;
+  const zone = namedTimeZone(saved ?? preference);
+  const event = existing?.instant && !existing.repeat
+    ? { ...existing, ...dateTimeInZone(new Date(existing.instant), zone) }
+    : existing;
+  return { zone, event };
+}
 
 // Keep the exact instant for text-only edits and when ending a series. Some
 // historic offsets contain seconds which the editor's HH:mm cannot represent.
 export function editedEventTime(existing: CustomEvent | undefined, date: string, time: string,
-  zone: string, repeat: CustomEvent['repeat']) {
+  zone: string, repeat: CustomEvent['repeat'], initialZone = zone) {
   if (!time) return {};
+  const selected = namedTimeZone(repeat?.timeZone ?? zone);
   const source = existing?.repeat?.timeZone ?? existing?.sourceTimeZone;
-  const unchanged = existing?.instant && date === existing.date && time === existing.time;
-  if (unchanged && (!repeat || !source || source === repeat.timeZone)) {
+  // Changing only the zone keeps the typed clock and resolves a new instant.
+  if (existing?.instant && (source ?? initialZone) === selected && date === existing.date && time === existing.time) {
     return { instant: existing.instant, sourceTimeZone: repeat ? undefined : source };
   }
-  // A new series follows the wall time in its own zone.
-  const instant = eventInstant(date, time, repeat?.timeZone ?? zone);
-  if (instant && !repeat && !canWriteUtc(Date.parse(instant))) return { instant, sourceTimeZone: namedTimeZone(zone) };
-  return { instant };
+  return { instant: eventInstant(date, time, selected), sourceTimeZone: repeat ? undefined : selected };
 }
 
 export interface EventTimeRow {

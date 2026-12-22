@@ -178,6 +178,7 @@ function parseEvent(fields: CalendarField[], display: CalendarZone, zones: ZoneL
       try {
         const source = zones(originalZone.value);
         const local = dateTimeInZone(new Date(ms), source.name);
+        if (own && isSupportedDate(local.date) && source.offset(ms) % 60_000 === 0) zone = source;
         check(source.laterFold(local.date, local.time, source.offset(ms) / 1000) === ms);
       } catch (error) {
         // A later-fold appointment is already unambiguous in UTC. New
@@ -234,9 +235,11 @@ function parseEvent(fields: CalendarField[], display: CalendarZone, zones: ZoneL
     check(isSupportedDate(local.date) || (repeat && visibleSeries(event, zone, display)));
     if (!repeat) {
       Object.assign(event, local);
-      // UTC DTSTART must have zero seconds and a supported year. Where it
-      // cannot, retain the original wall-time zone for a later export.
-      if (!canWriteUtc(Date.parse(event.instant))) event.sourceTimeZone = zone.name;
+      // App backups preserve the editor's zone as well as the instant. Older
+      // one-offs written in UTC without a source zone stay that way.
+      if (!canWriteUtc(ms) || (own && (start.params.has('TZID') || (originalZone && zone.name !== 'UTC')))) {
+        event.sourceTimeZone = zone.name;
+      }
     }
   }
   event.id = uid ? appId ?? foreignId(uid) : pwaId(JSON.stringify([title, notes, event.instant ?? event.date]));
@@ -437,16 +440,23 @@ export function writeCalendar(events: readonly CustomEvent[], defaultZone: strin
       // schedule must not disclose the sender's display or saved zone.
       event = { ...event, time: DEFAULT_EVENT_TIME, repeat: { ...event.repeat, timeZone: 'UTC' } };
     }
-    let zone = zones(namedTimeZone(event.repeat?.timeZone ?? defaultZone));
+    let zone = zones(namedTimeZone(event.repeat?.timeZone ?? event.sourceTimeZone ?? defaultZone));
     const time = event.time!;
     let instant = event.instant ? Date.parse(event.instant) : zone.instant(event.date, time);
     check(Number.isFinite(instant) && instant % 1000 === 0);
     // One-off events are instants. Their saved display date may have been
     // recorded in a different zone. Series must retain the original wall time.
     if (!event.repeat && canWriteUtc(instant)) {
-      return { event, zone, start: ':' + utcStamp(instant) };
+      const wall = instant + zone.offset(instant);
+      if (!event.sourceTimeZone || wall % 60_000 || !isSupportedDate(isoDay(wall))) {
+        return { event, zone, start: ':' + utcStamp(instant) };
+      }
+      // A local DTSTART denotes the earlier side of a repeated hour. Use
+      // Android's UTC form for the later occurrence to keep it unambiguous.
+      if (zone.instant(isoDay(wall), new Date(wall).toISOString().slice(11, 16)) !== instant) {
+        return { event, zone, start: ':' + utcStamp(instant), laterFold: true };
+      }
     }
-    if (!event.repeat && event.sourceTimeZone) zone = zones(event.sourceTimeZone);
     // Historical IANA offsets can include seconds. Older PWA editors
     // resolved these to the next UTC minute. Keep the saved anchor for a
     // PWA reimport while emitting its exact local wall time to other readers.
@@ -474,7 +484,7 @@ export function writeCalendar(events: readonly CustomEvent[], defaultZone: strin
     if (event.repeat) check(wall === actualWall || zone.instant(event.date, time, true) === instant);
     else check(wall % 60_000 === 0 && isSupportedDate(isoDay(wall)));
     const local = stamp(wall);
-    if (zone.name === 'UTC') return { event, zone, start: ':' + local + 'Z' };
+    if (zone.name === 'UTC' && !event.sourceTimeZone) return { event, zone, start: ':' + local + 'Z' };
     const first = instant - 2 * DAY;
     const last = civil(event.repeat?.until ?? isoDay(wall)) + 2 * DAY;
     const prior = ranges.get(zone);
@@ -489,11 +499,12 @@ export function writeCalendar(events: readonly CustomEvent[], defaultZone: strin
   line('CALSCALE:GREGORIAN');
   for (const [zone, { first, last }] of ranges) writeZone(zone, first, last, line);
   const now = utcStamp(Date.now());
-  for (const [index, { event, zone, start, rounded }] of entries.entries()) {
+  for (const [index, { event, zone, start, rounded, laterFold }] of entries.entries()) {
     line('BEGIN:VEVENT');
     line('UID:' + calendarId(event.id) + uidSuffix);
     line('DTSTAMP:' + now);
     line('DTSTART' + start);
+    if (laterFold) line('X-KHMER-TZID:' + zone.name);
     if (!events[index].time) line('X-KHMER-ALL-DAY:' + compactDate(event.date));
     line('SUMMARY:' + escape(event.title));
     if (event.notes) line('DESCRIPTION:' + escape(event.notes));

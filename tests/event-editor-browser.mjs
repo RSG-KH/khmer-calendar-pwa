@@ -9,6 +9,16 @@ function checkEditor(native, language) {
   const events = () => JSON.parse(localStorage.getItem('khmer_calendar_custom_events'));
   const allDay = () => find('#ev-all-day');
   const time = () => find('#ev-time');
+  const zone = () => find('#ev-zone-menu [aria-checked="true"]').dataset.value;
+  const choose = value => {
+    find('#ev-zone').click();
+    const option = find('#ev-zone-menu [data-value="' + value + '"]');
+    const bounds = option.getBoundingClientRect();
+    check(bounds.width > 0 && bounds.left >= 0 && bounds.right <= innerWidth && bounds.bottom <= innerHeight,
+      'Zone option must fit on screen');
+    option.click();
+    check(zone() === value && document.activeElement === find('#ev-zone'), 'Selection or focus was lost');
+  };
   const save = () => find('.btn-form-save').click();
   const edit = title => {
     const row = [...document.querySelectorAll('.event-row-card')].find(item => item.innerText.includes(title));
@@ -28,12 +38,26 @@ function checkEditor(native, language) {
   find('[data-filter="4"]').click();
   find('.btn-fab-add').click();
   mode(false, '09:00');
+  check(zone() === 'cambodia', 'New event ignored Today follows');
+  check(find('#ev-zone-value').textContent === (language === 'km' ? 'កម្ពុជា (UTC+7)' : 'Cambodia (UTC+7)'), 'Wrong zone label');
   check(allDay().labels[0].textContent.trim() === (language === 'km' ? 'ពេញមួយថ្ងៃ' : 'All day'), 'Wrong switch label');
   find('#ev-title').value = 'Breakfast';
   save();
   check(events()[1]?.time === '09:00' && events()[1].instant.endsWith('T02:00:00.000Z'), 'Default time was not saved');
 
   edit('Breakfast');
+  const originalDate = find('#ev-date').value;
+  choose('local');
+  allDay().click();
+  allDay().click();
+  check(zone() === 'local' && find('#ev-date').value === originalDate && time().value === '09:00', 'Zone switch changed wall time or reset the draft');
+  save();
+  check(events()[1].sourceTimeZone === 'Pacific/Honolulu' && events()[1].instant === originalDate + 'T19:00:00.000Z',
+    'Zone-only edit did not change the instant');
+  edit('Breakfast');
+  check(zone() === 'local' && find('#ev-date').value === originalDate && time().value === '09:00',
+    'Reopening edited the displayed time instead of the selected zone');
+  choose('cambodia');
   if (native) {
     time().value = '';
     time().dispatchEvent(new Event('input'));
@@ -58,7 +82,7 @@ function checkEditor(native, language) {
   edit('Breakfast');
   allDay().click();
   save();
-  check(!events()[1].time && !events()[1].instant, 'Time leaked into an all-day event');
+  check(!events()[1].time && !events()[1].instant && !events()[1].sourceTimeZone, 'Time leaked into an all-day event');
   edit('Breakfast');
   mode(true, '09:00');
   find('.btn-form-cancel').click();
@@ -75,18 +99,25 @@ function checkEditor(native, language) {
   const timed = events()[0];
   check(timed.time === '09:00' && timed.instant === original.date + 'T02:00:00.000Z' &&
     timed.repeat.timeZone === 'Asia/Phnom_Penh', 'New time did not use the active calendar zone');
+  edit(original.title);
+  choose('local');
+  save();
+  check(events()[0].repeat.timeZone === 'Pacific/Honolulu' && events()[0].repeat.until === original.repeat.until &&
+    events()[0].instant === original.date + 'T19:00:00.000Z', 'Series switch lost its schedule');
 }
 
 await withBrowser(process.argv[2] ?? 'http://127.0.0.1:5173/', async ({ call, evaluate, load }) => {
   await call('Emulation.setDeviceMetricsOverride', { width: 360, height: 740, deviceScaleFactor: 1, mobile: true });
+  await call('Emulation.setTimezoneOverride', { timezoneId: 'Pacific/Honolulu' });
   await load();
   const year = await evaluate('new Intl.DateTimeFormat("en",{year:"numeric",timeZone:"Asia/Phnom_Penh"}).format(new Date())');
   const series = { id: 'custom_series', title: 'Family day', date: year + '-06-01', notes: 'Holiday',
     repeat: { frequency: 'weekly', until: year + '-06-08', timeZone: 'Pacific/Honolulu' } };
   for (const native of [false, true]) for (const language of ['en', 'km']) {
     console.log(language, native ? 'native' : 'custom');
+    await call('Emulation.setDeviceMetricsOverride', { width: native ? 360 : 320, height: 740, deviceScaleFactor: 1, mobile: true });
     await call('Emulation.setUserAgentOverride', { userAgent: native ? 'Mozilla/5.0 (iPhone)' : 'Mozilla/5.0 (Android Mobile)' });
-    const settings = { language, fontScale: 1.3, todayTimeZone: 'cambodia' };
+    const settings = { language, fontScale: native ? 1.3 : 1.5, todayTimeZone: 'cambodia' };
     await evaluate("localStorage.setItem('khmer_calendar_settings'," + JSON.stringify(JSON.stringify(settings)) + ')');
     await evaluate("localStorage.setItem('khmer_calendar_custom_events'," + JSON.stringify(JSON.stringify([series])) + ')');
     await load();
@@ -111,7 +142,7 @@ await withBrowser(process.argv[2] ?? 'http://127.0.0.1:5173/', async ({ call, ev
   `);
   await call('Emulation.setTimezoneOverride', { timezoneId: 'America/New_York' });
   await evaluate("window.dispatchEvent(new Event('focus'))");
-  assert.equal(await evaluate("document.querySelector('.event-time-zone').textContent.trim()"), 'Europe/Brussels (UTC+1)');
+  assert.equal(await evaluate("document.querySelector('#ev-zone-value').textContent"), 'Europe/Brussels (UTC+1)');
   const saved = await evaluate(`
     document.querySelector('#ev-all-day').click();
     document.querySelector('#ev-all-day').click();
@@ -121,13 +152,14 @@ await withBrowser(process.argv[2] ?? 'http://127.0.0.1:5173/', async ({ call, ev
   assert.equal(saved.instant, '2026-12-24T12:25:00.000Z');
   assert.equal(saved.time, '13:25');
   assert.equal(saved.notes, 'Boarding');
+  assert.equal(saved.sourceTimeZone, 'Europe/Brussels');
   await evaluate(`
     document.querySelector('.btn-fab-add').click();
     document.querySelector('#ev-title').value = 'Holiday';
     document.querySelector('#ev-date').value = '2026-12-31';
     document.querySelector('#ev-date').dispatchEvent(new Event('change'));
   `);
-  assert.equal(await evaluate("document.querySelector('.event-time-zone-offset').textContent"), '(UTC-5)');
+  assert.equal(await evaluate("document.querySelector('#ev-zone-value').textContent"), 'Local (UTC-5)');
   await evaluate("document.querySelector('#ev-all-day').click()");
   await call('Emulation.setTimezoneOverride', { timezoneId: 'Asia/Phnom_Penh' });
   const allDay = await evaluate(`
@@ -138,4 +170,24 @@ await withBrowser(process.argv[2] ?? 'http://127.0.0.1:5173/', async ({ call, ev
   assert.equal(allDay.date, '2026-12-31');
   assert.equal(allDay.time, undefined);
   assert.equal(allDay.instant, undefined);
+
+  console.log('Editing a 0.17.1 appointment with no saved zone');
+  const legacy = { id: 'legacy', title: 'Family call', date: year + '-05-31', time: '23:30',
+    instant: year + '-06-01T04:30:00.000Z', remind: true };
+  const records = JSON.stringify([legacy, series, allDay]);
+  await evaluate("localStorage.setItem('khmer_calendar_custom_events'," + JSON.stringify(records) + ')');
+  await load();
+  assert.equal(await evaluate("localStorage.getItem('khmer_calendar_custom_events')"), records);
+  const edited = await evaluate(`
+    document.querySelector('.nav-tab[data-page="1"]').click();
+    document.querySelector('[data-filter="4"]').click();
+    [...document.querySelectorAll('.event-row-card')].find(row => row.innerText.includes('Family call')).click();
+    document.querySelector('.btn-ev-edit').click();
+    document.querySelector('#ev-title').value = 'Renamed call';
+    document.querySelector('.btn-form-save').click();
+    JSON.parse(localStorage.getItem('khmer_calendar_custom_events'));
+  `);
+  assert.deepEqual(edited, [
+    { ...legacy, title: 'Renamed call', date: year + '-06-01', time: '11:30' }, series, allDay
+  ]);
 });

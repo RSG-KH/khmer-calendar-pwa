@@ -7,7 +7,7 @@ after(() => server.close());
 const { Storage, DEFAULT_SETTINGS } = await server.ssrLoadModule('/src/data/Storage.ts');
 const { EventRepository } = await server.ssrLoadModule('/src/data/EventRepository.ts');
 const { writeCalendar, calendarId } = await server.ssrLoadModule('/src/data/ICalendar.ts');
-const { editedEventTime } = await server.ssrLoadModule('/src/ui/EventTime.ts');
+const { editedEventTime, eventEditorStart } = await server.ssrLoadModule('/src/ui/EventTime.ts');
 const { writeArchive } = await server.ssrLoadModule('/src/data/CalendarArchive.ts');
 const { previewImport, commitImport, exportEvents, shareEventFile, DuplicateEventIdError, TransferStorageError, TransferLimitError } =
   await server.ssrLoadModule('/src/data/PersonalEventTransfer.ts');
@@ -69,6 +69,7 @@ test('Android backup restores the original instant and all local dates across Me
   assert.equal(weekly.instant, '2027-07-01T15:00:00.000Z');
   assert.equal(weekly.repeat.until, '2027-07-15');
   assert.equal(single.instant, '2027-07-01T14:00:00.000Z');
+  assert.equal(single.sourceTimeZone, mexico);
   assert.equal(single.time, '21:00');
   assert.equal(commitImport(preview, settings), 3);
   for (const series of [weekly, control]) {
@@ -250,6 +251,47 @@ test('successive imports cannot leave the calendar above the export count limit'
   assert.equal(records.get(key), before);
 });
 
+test('one-offs keep their editor zone across display changes and switch only on an explicit edit', async () => {
+  const date = '2026-11-01', time = '01:30';
+  const legacy = { ...second, date, time, instant: '2026-11-01T06:30:00.000Z' };
+  save([legacy]);
+  const raw = records.get(key);
+  const [displayed] = Storage.getCustomEvents();
+  const start = eventEditorStart(displayed, 'cambodia');
+  assert.equal(start.zone, 'Asia/Phnom_Penh');
+  assert.equal(start.event.time, '13:30');
+  const preserved = editedEventTime(start.event, date, start.event.time, start.zone);
+  assert.equal(preserved.instant, legacy.instant);
+  assert.equal(preserved.sourceTimeZone, undefined);
+  const assigned = editedEventTime(start.event, date, start.event.time, 'America/New_York', undefined, start.zone);
+  assert.equal(assigned.instant, '2026-11-01T18:30:00.000Z');
+  assert.equal(assigned.sourceTimeZone, 'America/New_York');
+  assert.equal(records.get(key), raw);
+
+  const saved = { ...legacy, sourceTimeZone: 'America/New_York' };
+  save([saved]);
+  const { event, zone } = eventEditorStart(Storage.getCustomEvents()[0], 'cambodia');
+  assert.deepEqual(event, saved);
+  assert.equal(zone, 'America/New_York');
+  assert.equal(editedEventTime(event, date, time, zone).instant, legacy.instant, 'preserve the second 01:30');
+  const changed = editedEventTime(event, date, time, 'Asia/Phnom_Penh');
+  assert.deepEqual(changed, { instant: '2026-10-31T18:30:00.000Z', sourceTimeZone: 'Asia/Phnom_Penh' });
+  Storage.saveCustomEventSync({ ...event, ...changed });
+  assert.equal(Storage.getCustomEvents('America/New_York')[0].date, '2026-10-31');
+  const other = { ...event, id: 'outside', ...changed, sourceTimeZone: undefined };
+  assert.equal((await previewImport(file([other]), settings)).duplicates, 1);
+});
+
+test('a series follows its selected zone, rejecting a missing clock time after switching', () => {
+  const source = { ...second, date: '2026-03-08', time: '02:30', instant: '2026-03-07T19:30:00.000Z',
+    repeat: { frequency: 'weekly', timeZone: 'Asia/Phnom_Penh', until: '2026-03-29' } };
+  const repeat = { ...source.repeat, timeZone: 'America/New_York' };
+  assert.equal(editedEventTime(source, source.date, source.time, repeat.timeZone, repeat).instant, undefined);
+  assert.equal(editedEventTime(source, source.date, '03:30', repeat.timeZone, repeat).instant, '2026-03-08T07:30:00.000Z');
+  const untimed = { ...source, time: undefined, instant: undefined, repeat };
+  assert.equal(eventEditorStart(untimed, 'cambodia').zone, 'Asia/Phnom_Penh');
+});
+
 test('new and revised historical one-offs remain exportable in another display zone', async () => {
   const date = '1880-12-20', time = '09:00';
   for (const existing of [undefined, second]) {
@@ -273,9 +315,12 @@ test('ending a historical series and editing its title keep the exact instant ex
   assert.equal(time.sourceTimeZone, 'Europe/Paris');
   save([{ ...series, ...time, repeat: undefined }]);
   const [local] = Storage.getCustomEvents();
-  const edited = editedEventTime(local, local.date, local.time, 'cambodia', undefined);
+  const { event, zone } = eventEditorStart(local, 'cambodia');
+  assert.equal(zone, 'Europe/Paris');
+  assert.equal(event.time, series.time);
+  const edited = editedEventTime(event, event.date, event.time, zone, undefined);
   assert.equal(edited.instant, series.instant);
-  save([{ ...local, ...edited, title: 'Edited' }]);
+  save([{ ...event, ...edited, title: 'Edited' }]);
   const backup = exportEvents(settings);
   save([]);
   const [copy] = (await previewImport(backup.file, settings)).events;

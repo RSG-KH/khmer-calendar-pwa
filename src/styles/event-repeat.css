@@ -18,7 +18,13 @@
 }
 .event-editor-title { flex: 1 1 auto; min-width: 0; font-size: calc(18px * var(--font-scale)); font-weight: 600; color: var(--text-primary); }
 .event-time-zone { max-width: 100%; margin-left: auto; color: var(--accent); font-size: calc(12px * var(--font-scale)); text-align: right; overflow-wrap: anywhere; }
-.event-time-zone-offset { white-space: nowrap; }
+.event-time-zone .settings-picker { max-width: 100%; }
+.event-time-zone .settings-select { font-size: inherit; }
+.event-time-zone .settings-select > svg { flex-shrink: 0; }
+@media (max-width: 359px) {
+  /* Keep the minute picker in the field at 150% text size. */
+  .event-editor-form .time-field-part { flex-direction: column; gap: 0; }
+}
 .event-editor-form {
   flex: 1 1 auto;
   min-height: 0;

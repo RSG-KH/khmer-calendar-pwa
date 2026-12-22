@@ -89,6 +89,24 @@ test('timed events retain their instant after a display-zone change, including t
   assert.equal(read(timed('X-KHMER-TZID:Europe/Brussels', 'DTSTART:20261025T003000Z')).skipped, 1);
 });
 
+test('one-offs keep an explicit editor zone in an app backup, even on either side of a fold', () => {
+  for (const [sourceTimeZone, instant, line] of [
+    ['Asia/Phnom_Penh', '2026-11-01T01:00:00.000Z', 'DTSTART;TZID=Asia/Phnom_Penh:20261101T080000'],
+    ['UTC', '2026-11-01T01:00:00.000Z', 'DTSTART;TZID=UTC:20261101T010000'],
+    ['America/New_York', '2026-11-01T05:30:00.000Z', 'DTSTART;TZID=America/New_York:20261101T013000'],
+    ['America/New_York', '2026-11-01T06:30:00.000Z', 'DTSTART:20261101T063000Z\r\nX-KHMER-TZID:America/New_York']
+  ]) {
+    const item = { ...base, instant, sourceTimeZone };
+    const backup = writeCalendar([item], 'Europe/Paris');
+    assert.ok(decode(backup).includes(line));
+    const imported = readCalendar(backup, 'Asia/Tokyo');
+    assert.equal(imported.events[0].instant, instant);
+    assert.equal(imported.events[0].sourceTimeZone, sourceTimeZone);
+    assert.ok(!imported.hasZoneConflict);
+  }
+  assert.doesNotMatch(decode(writeCalendar([base], zone)), /TZID|VTIMEZONE/);
+});
+
 test('one-offs with historical offsets or UTC year boundaries stay exportable after changing zones', () => {
   for (const [source, start] of [['Europe/Paris', '18801220T090000'], ['Asia/Tokyo', '18000101T060000']]) {
     const original = 'DTSTART;TZID=' + source + ':' + start;

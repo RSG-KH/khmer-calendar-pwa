@@ -74,7 +74,7 @@ export interface CustomEvent {
   notes?: string;
   remind?: boolean; // Preserve this legacy stored value when editing; reminders are unavailable.
   instant?: string;
-  sourceTimeZone?: string; // For instants that need a local TZID to export without losing precision.
+  sourceTimeZone?: string; // One-off editor zone. Older records only saved it when UTC export would lose precision.
   repeat?: EventRepeat;
 }
 

@@ -13,6 +13,7 @@ import { escapeHtml } from './html';
 import { setupModal, showModal, hideModal } from './Modal';
 import { prefersNativeTimePicker } from './Platform';
 import { setupTimeField } from './TimeField';
+import { settingsPicker, setupSettingsPickers } from './SettingsPicker';
 import { setupCopyButton } from './CopyButton';
 import { holyDayLotus } from './HolyDayLotus';
 import { EventRepeatField, repeatDateLabel } from './EventRepeatField';
@@ -22,7 +23,7 @@ import { TimeAndLocationModal, timeAndLocationTitle } from './BirthplacePicker';
 import type { BirthplaceSelection } from '../data/Birthplaces';
 import { AstrologyDetailsModal, astrologyTitle, bindAstrologyTable, type AstrologyKind } from './AstrologyDetails';
 import { askAiButton, launchAiSearch } from './AskAi';
-import { editedEventTime, formatEventSubtitle, getCustomEventTimeInfo } from './EventTime';
+import { editedEventTime, eventEditorStart, formatEventSubtitle, getCustomEventTimeInfo } from './EventTime';
 import { setupEventDateField } from './EventDateField';
 import { bindEventSharing } from './PersonalEventTransfer';
 
@@ -751,29 +752,29 @@ export class CustomEventModal {
     document.body.appendChild(this.overlay);
   }
 
-  open(dateStr: string, isKhmer: boolean, existing?: CustomEvent) {
+  open(dateStr: string, isKhmer: boolean, saved?: CustomEvent) {
     this.cleanupZone?.();
     this.cleanupDateField?.();
     this.cleanupTimeField?.();
     this.cleanupTimeField = undefined;
     this.repeatField?.dispose();
+    const preference = Storage.getSettings().todayTimeZone;
+    const { zone: initialZone, event: existing } = eventEditorStart(saved, preference);
+    let editorZone = initialZone;
     const isEdit = !!existing;
     const initialTitle = existing?.title || '';
     const initialDate = existing?.date || dateStr;
     const defaultTime = DEFAULT_EVENT_TIME;
     const initialTime = existing?.time || defaultTime;
     const initialNotes = existing?.notes || '';
-    const zone = Storage.getSettings().todayTimeZone;
-    const timedSeries = existing?.time && existing.repeat;
-    // Resolve Local once so resuming in a different zone cannot reinterpret a draft.
-    const editorZone = namedTimeZone(timedSeries ? timedSeries.timeZone : zone);
     const nativeTimePicker = prefersNativeTimePicker();
 
     this.overlay.innerHTML = `
       <div class="modal-dialog-surface event-editor-dialog ${nativeTimePicker ? '' : 'custom-time-editor'}">
         <div class="event-editor-header">
           <div class="event-editor-title">${L.text(existing?.repeat ? 'repeat.edit_series' : isEdit ? 'ui.edit_event.c29d7a' : 'ui.add_event.bf2f10', isKhmer)}</div>
-          <div class="event-time-zone"><span class="event-time-zone-name"></span> <span class="event-time-zone-offset"></span></div>
+          <span id="ev-zone-label" hidden>${isKhmer ? 'តំបន់ម៉ោង' : 'Time zone'}</span>
+          <div class="event-time-zone"></div>
         </div>
 
         <form id="custom-event-form" class="event-editor-form" style="display: flex; flex-direction: column; gap: 14px;">
@@ -850,26 +851,46 @@ export class CustomEventModal {
     if (!nativeTimePicker) {
       this.cleanupTimeField = setupTimeField(form.querySelector('.custom-time-field')!, timeInput, isKhmer, defaultTime);
     }
-    const updateZoneOffset = () => {
+    let closePicker: (() => void) | undefined;
+    let choice: string = preference;
+    const updateZonePicker = () => {
       if (allDay.checked) return;
-      const local = zone === 'local' && editorZone === namedTimeZone(zone);
-      zoneHeader.querySelector('.event-time-zone-name')!.textContent = local ? L.text('ui.local_short', isKhmer)
-        : editorZone === 'Asia/Phnom_Penh' ? L.text('ui.cambodia_short', isKhmer) : editorZone;
-      const date = dateInput.value;
-      const instant = eventInstant(date, timeInput.value || '12:00', editorZone)
-        ?? eventInstant(date, '12:00', editorZone);
-      zoneHeader.querySelector('.event-time-zone-offset')!.textContent =
-        `(${timeZoneOffsetLabel(editorZone, instant ? new Date(instant) : new Date())})`;
+      // Local resolves when chosen. Travelling while editing keeps the draft
+      // in its original zone, with today's Local available as another choice.
+      const local = namedTimeZone('local');
+      const cambodia = namedTimeZone('cambodia');
+      const options = [['local', local, L.text('ui.local_short', isKhmer)],
+        ['cambodia', cambodia, L.text('ui.cambodia_short', isKhmer)]];
+      for (const zone of new Set([initialZone, editorZone])) {
+        if (zone !== local && zone !== cambodia) options.push([zone, zone, zone]);
+      }
+      const selected = options.find(([key, zone]) => key === choice && zone === editorZone)
+        ?? options.find(([, zone]) => zone === editorZone)!;
+      const labels = options.map(([key, zone, name]) => {
+        const instant = existing?.instant && zone === initialZone && dateInput.value === existing.date && timeInput.value === existing.time
+          ? existing.instant : eventInstant(dateInput.value, timeInput.value || '12:00', zone)
+            ?? eventInstant(dateInput.value, '12:00', zone);
+        return [key, `${name} (${timeZoneOffsetLabel(zone, instant ? new Date(instant) : new Date())})`];
+      });
+      closePicker?.();
+      zoneHeader.innerHTML = settingsPicker('ev-zone', selected[0], labels);
+      closePicker = setupSettingsPickers(zoneHeader, (_, key) => {
+        choice = key;
+        editorZone = namedTimeZone(key);
+        error.textContent = '';
+        updateZonePicker();
+      });
     };
     for (const input of [dateInput, timeInput]) {
-      input.addEventListener('input', updateZoneOffset);
-      input.addEventListener('change', updateZoneOffset);
+      input.addEventListener('input', updateZonePicker);
+      input.addEventListener('change', updateZonePicker);
     }
-    window.addEventListener('focus', updateZoneOffset);
-    document.addEventListener('visibilitychange', updateZoneOffset);
+    window.addEventListener('focus', updateZonePicker);
+    document.addEventListener('visibilitychange', updateZonePicker);
     this.cleanupZone = () => {
-      window.removeEventListener('focus', updateZoneOffset);
-      document.removeEventListener('visibilitychange', updateZoneOffset);
+      closePicker?.();
+      window.removeEventListener('focus', updateZonePicker);
+      document.removeEventListener('visibilitychange', updateZonePicker);
     };
     const updateTimeMode = () => {
       // Preserve the draft when the user temporarily turns on All day.
@@ -877,7 +898,7 @@ export class CustomEventModal {
       timeInput.required = nativeTimePicker && !allDay.checked;
       if (!allDay.checked && !timeInput.value) timeInput.value = defaultTime;
       error.textContent = '';
-      updateZoneOffset();
+      updateZonePicker();
     };
     allDay.addEventListener('change', updateTimeMode);
     updateTimeMode();
@@ -892,8 +913,8 @@ export class CustomEventModal {
       if (!this.repeatField!.validate()) return;
       const repeat = this.repeatField!.value();
       // Date-only series keep their original metadata until given a time.
-      if (repeat && allDay.checked && existing?.repeat) repeat.timeZone = existing.repeat.timeZone;
-      const { instant, sourceTimeZone } = editedEventTime(existing, date, time, editorZone, repeat);
+      if (repeat) repeat.timeZone = allDay.checked ? existing?.repeat?.timeZone ?? initialZone : editorZone;
+      const { instant, sourceTimeZone } = editedEventTime(existing, date, time, editorZone, repeat, initialZone);
       if (time && !instant) {
         error.textContent = L.text('ui.this_time_does_not_exist_because_the_local_clock_change.49ab61', isKhmer);
         return;

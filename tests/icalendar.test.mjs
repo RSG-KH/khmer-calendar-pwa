@@ -336,6 +336,10 @@ test('UTC UNTIL resolves in the original zone and respects a one-second cutoff',
     'DTSTART;TZID=Asia/Tokyo:18000101T010000'))), 'Pacific/Honolulu');
   assert.equal(early(1).skipped, 1);
   assert.equal(early(2).events.length, 1);
+  const shifted = count => readCalendar(encode(calendar(timed('RRULE:FREQ=DAILY;COUNT=' + count,
+    'DTSTART;TZID="GMT+18:00":18000101T010000'))), '-18:00');
+  assert.equal(shifted(2).skipped, 1);
+  assert.equal(shifted(3).events.length, 1);
   const late = readCalendar(encode(calendar(timed('RRULE:FREQ=DAILY;UNTIL=22010101T013000Z',
     'DTSTART;TZID=America/New_York:22001231T203000'))), 'America/New_York');
   assert.equal(late.events[0].repeat.until, '2200-12-31');
@@ -371,6 +375,40 @@ const savedAppointment = (index, name, clock, fields = '') => timed(fields, 'DTS
   uuid.slice(0, -1) + index + '@com.rsgkh.calendar');
 const androidHeader = 'PRODID:-//RSG-KH//Khmer Calendar//EN\n';
 const havana = 'America/Havana';
+
+test('Android fixed-offset IDs survive import, export and edits in another time zone', async () => {
+  const { eventEditorStart, editedEventTime } = await server.ssrLoadModule('/src/ui/EventTime.ts');
+  for (const [name, offset, instant] of [
+    ['GMT+07:00', '+0700', '2027-01-03T02:00:00.000Z'],
+    ['UTC-03:30', '-0330', '2027-01-03T12:30:00.000Z'],
+    ['UT+06:42:04', '+064204', '2027-01-03T02:17:56.000Z']
+  ]) {
+    const quoted = '"' + name + '"';
+    const backup = androidHeader + savedZone(name, ['20270101T000000', offset]) +
+      savedAppointment(1, quoted, '20270103T090000') +
+      savedAppointment(2, quoted, '20270103T090000', 'RRULE:FREQ=WEEKLY;UNTIL=' +
+        instant.replace('01-03', '01-17').replace(/[-:]|\.000/g, ''));
+    const imported = readCalendar(encode(calendar(backup)), 'America/New_York');
+    assert.equal(imported.skipped, 0, name);
+    assert.ok(!imported.hasZoneConflict);
+    const [appointment, series] = imported.events;
+    assert.equal(appointment.sourceTimeZone, name);
+    assert.equal(appointment.instant, instant);
+    assert.deepEqual(series.repeat, { frequency: 'weekly', timeZone: name, until: '2027-01-17' });
+    assert.equal(series.instant, instant);
+    const draft = eventEditorStart(appointment, 'cambodia');
+    assert.equal(draft.event.time, '09:00');
+    const edited = editedEventTime(draft.event, draft.event.date, '10:00', draft.zone);
+    assert.equal(Date.parse(edited.instant), Date.parse(instant) + 3600000);
+    const saved = writeCalendar(imported.events, zone);
+    assert.ok(decode(saved).includes('DTSTART;TZID=' + quoted + ':20270103T090000'));
+    assert.deepEqual(readCalendar(saved, 'America/New_York'), imported);
+    assert.equal(read(backup.replaceAll(offset, '+0900')).skipped, 2, 'Contradictory time zone offsets');
+  }
+  for (const invalid of ['GMT+18:01', 'GMT+07:60', 'UTC+01:00:60', 'Bad+03:00']) {
+    assert.equal(read(timed('', 'DTSTART;TZID="' + invalid + '":20270103T090000')).skipped, 1, invalid);
+  }
+});
 
 test('Android backups retain every appointment when the initial midnight repeats', () => {
   const shared = savedZone(havana, ['20261101T000000', '-0400'], ['20261101T010000', '-0400', '-0500']);

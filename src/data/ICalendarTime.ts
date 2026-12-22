@@ -113,7 +113,7 @@ export class CalendarZone {
   }
 
   *changes(first: number, last: number) {
-    if (this.name === 'UTC' || /^[+-]/.test(this.name)) return;
+    if (this.name === 'UTC' || this.fixed !== undefined) return;
     if (this.saved) {
       for (const change of this.saved.changes(first, last)) {
         this.checkDates(1);

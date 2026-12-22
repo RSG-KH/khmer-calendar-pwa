@@ -391,6 +391,10 @@
     "km": "ថ្ងៃសីល",
     "en": "Buddhist Holy Day"
   },
+  "event.outside_calendar_range": {
+    "km": "ព្រឹត្តិការណ៍នេះស្ថិតនៅក្រៅចន្លោះឆ្នាំ ១៨០០–២២០០ តាមតំបន់ម៉ោងរបស់ប្រតិទិន។",
+    "en": "This event falls outside 1800–2200 in the calendar’s time zone."
+  },
   "language.english": {
     "km": "English",
     "en": "English"

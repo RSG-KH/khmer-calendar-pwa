@@ -4,6 +4,7 @@ import { Icons } from './Icons';
 import { CalendarWords, L } from '../data/i18n';
 import { Storage, CustomEvent, enabledAstrologyFeatures } from '../data/Storage';
 import { CalendarEvent } from '../data/EventRepository';
+import { firstVisibleEventTime } from '../data/CustomEventOccurrences';
 import { calendarCatalog, knowledgeForOccurrence, summaryForOccurrence } from '../data/RecurringEvents';
 import { KhmerDateDetails } from '../domain/KhmerDateDetails';
 import { calendarEngine } from '../domain/KhmerCalendar';
@@ -846,6 +847,9 @@ export class CustomEventModal {
     const timeField = form.querySelector<HTMLElement>('#ev-time-field')!;
     const zoneHeader = this.overlay.querySelector<HTMLElement>('.event-time-zone')!;
     const error = form.querySelector('.form-error')!;
+    const clearError = () => { error.textContent = ''; };
+    form.addEventListener('input', clearError);
+    form.addEventListener('change', clearError);
     this.repeatField = new EventRepeatField(form.querySelector('.event-repeat-block')!, dateInput, isKhmer, editorZone, existing?.repeat);
     this.cleanupDateField = setupEventDateField(dateInput, isKhmer);
     if (!nativeTimePicker) {
@@ -877,7 +881,7 @@ export class CustomEventModal {
       closePicker = setupSettingsPickers(zoneHeader, (_, key) => {
         choice = key;
         editorZone = namedTimeZone(key);
-        error.textContent = '';
+        clearError();
         updateZonePicker();
       });
     };
@@ -897,7 +901,7 @@ export class CustomEventModal {
       timeField.hidden = zoneHeader.hidden = timeInput.disabled = allDay.checked;
       timeInput.required = nativeTimePicker && !allDay.checked;
       if (!allDay.checked && !timeInput.value) timeInput.value = defaultTime;
-      error.textContent = '';
+      clearError();
       updateZonePicker();
     };
     allDay.addEventListener('change', updateTimeMode);
@@ -932,6 +936,10 @@ export class CustomEventModal {
         repeat
       };
 
+      if (instant && !firstVisibleEventTime(event, namedTimeZone(preference))) {
+        error.textContent = L.text('event.outside_calendar_range', isKhmer);
+        return;
+      }
       try { Storage.saveCustomEventSync(event); }
       catch {
         error.textContent = L.text('ui.could_not_save_changes_please_try_again.140b3e', isKhmer);

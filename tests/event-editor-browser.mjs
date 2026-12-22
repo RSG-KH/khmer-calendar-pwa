@@ -104,6 +104,20 @@ function checkEditor(native, language) {
   save();
   check(events()[0].repeat.timeZone === 'Pacific/Honolulu' && events()[0].repeat.until === original.repeat.until &&
     events()[0].instant === original.date + 'T19:00:00.000Z', 'Series switch lost its schedule');
+
+  const before = JSON.stringify(events());
+  edit('Breakfast');
+  allDay().click();
+  choose('local');
+  find('#ev-date').value = '2200-12-31';
+  find('#ev-date').dispatchEvent(new Event('input'));
+  save();
+  const message = language === 'km' ? '១៨០០–២២០០' : '1800–2200';
+  check(find('#custom-event-form .form-error')?.textContent.includes(message), 'Missing calendar range warning');
+  check(JSON.stringify(events()) === before, 'Out-of-range edit overwrote the original');
+  choose('cambodia');
+  save();
+  check(events()[1].date === '2200-12-31', 'A visible boundary event should save');
 }
 
 await withBrowser(process.argv[2] ?? 'http://127.0.0.1:5173/', async ({ call, evaluate, load }) => {
@@ -190,4 +204,58 @@ await withBrowser(process.argv[2] ?? 'http://127.0.0.1:5173/', async ({ call, ev
   assert.deepEqual(edited, [
     { ...legacy, title: 'Renamed call', date: year + '-06-01', time: '11:30' }, series, allDay
   ]);
+
+  console.log('Selecting Local after a time zone change');
+  await call('Emulation.setTimezoneOverride', { timezoneId: 'America/New_York' });
+  await evaluate(`
+    localStorage.setItem('khmer_calendar_settings', JSON.stringify({language: 'en', todayTimeZone: 'cambodia'}));
+    localStorage.removeItem('khmer_calendar_custom_events');
+  `);
+  await load();
+  await evaluate(`
+    document.querySelector('.nav-tab[data-page="1"]').click();
+    document.querySelector('.btn-fab-add').click();
+    document.querySelector('#ev-title').value = 'Travel';
+    document.querySelector('#ev-date').value = '2027-01-15';
+    document.querySelector('#ev-date').dispatchEvent(new Event('input'));
+  `);
+  await call('Emulation.setTimezoneOverride', { timezoneId: 'America/Los_Angeles' });
+  const selected = await evaluate(`
+    document.querySelector('#ev-zone').click();
+    document.querySelector('#ev-zone-menu [data-value="local"]').click();
+    document.querySelector('.btn-form-save').click();
+    JSON.parse(localStorage.getItem('khmer_calendar_custom_events'))[0];
+  `);
+  assert.equal(selected.sourceTimeZone, 'America/Los_Angeles');
+  assert.equal(selected.instant, '2027-01-15T17:00:00.000Z');
+
+  console.log('Saving a series that starts outside the display range');
+  await evaluate(`
+    localStorage.setItem('khmer_calendar_settings', JSON.stringify({language: 'en', todayTimeZone: 'local'}));
+    localStorage.removeItem('khmer_calendar_custom_events');
+  `);
+  await load();
+  await evaluate(`
+    document.querySelector('.nav-tab[data-page="1"]').click();
+    document.querySelector('.btn-fab-add').click();
+    document.querySelector('#ev-title').value = 'Boundary';
+    document.querySelector('#ev-zone').click();
+    document.querySelector('#ev-zone-menu [data-value="cambodia"]').click();
+    document.querySelector('#ev-date').value = '1800-01-01';
+    document.querySelector('#ev-date').dispatchEvent(new Event('input'));
+    document.querySelector('[data-repeat="weekly"]').click();
+    document.querySelector('#ev-repeat-end').value = '1800-01-07';
+    document.querySelector('#ev-repeat-end').dispatchEvent(new Event('input'));
+    document.querySelector('.btn-form-save').click();
+  `);
+  assert.equal(await evaluate("localStorage.getItem('khmer_calendar_custom_events')"), null);
+  assert.match(await evaluate("document.querySelector('#custom-event-form .form-error').textContent"), /1800–2200/);
+  const first = await evaluate(`
+    document.querySelector('#ev-repeat-end').value = '1800-01-08';
+    document.querySelector('#ev-repeat-end').dispatchEvent(new Event('input'));
+    document.querySelector('.btn-form-save').click();
+    JSON.parse(localStorage.getItem('khmer_calendar_custom_events'))[0];
+  `);
+  assert.equal(first.date, '1800-01-01');
+  assert.equal(first.repeat.until, '1800-01-08');
 });

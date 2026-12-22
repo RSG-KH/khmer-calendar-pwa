@@ -16,10 +16,10 @@ export function namedTimeZone(zone: string): string {
     : zone === 'local' ? Intl.DateTimeFormat().resolvedOptions().timeZone : zone;
 }
 
-// A historical occurrence can need an offset with seconds, outside the
-// numeric zone IDs supported by Intl. Keep the same ±18h bounds as Android.
+// Android can prefix a fixed offset with GMT, UTC or UT. Keep the original
+// zone ID for backups, including historical offsets with seconds.
 export function fixedOffsetMs(name: string) {
-  const match = /^([+-])(\d\d):([0-5]\d)(?::([0-5]\d))?$/.exec(name);
+  const match = /^(?:GMT|UTC|UT)?([+-])(\d\d):([0-5]\d)(?::([0-5]\d))?$/.exec(name);
   if (!match) return undefined;
   const seconds = Number(match[2]) * 3600 + Number(match[3]) * 60 + Number(match[4] ?? 0);
   if (seconds > 18 * 3600) throw new RangeError('Invalid time zone offset');

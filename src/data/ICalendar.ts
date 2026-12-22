@@ -3,7 +3,8 @@
 import { md5 } from '@noble/hashes/legacy.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
 import { DEFAULT_EVENT_TIME, canWriteUtc, dateTimeInZone, isSupportedDate, namedTimeZone, zonedEventInstant } from '../domain/DateTime';
-import { repeatDates, validRepeat } from '../domain/EventRepeat';
+import { validRepeat } from '../domain/EventRepeat';
+import { firstVisibleEventTime } from './CustomEventOccurrences';
 import type { CustomEvent } from './Storage';
 import { type CalendarField, one, readRule, writeRule } from './ICalendarRecurrence';
 import { CalendarBackup } from './ICalendarBackup';
@@ -117,18 +118,6 @@ function checkEnd(fields: CalendarField[], start: number, untimed: boolean, disp
   }
 }
 
-function visibleSeries(event: CustomEvent, zone: CalendarZone, display: CalendarZone) {
-  const rule = event.repeat!;
-  if (event.date > '1800-01-02') return false;
-  // Only an early anchor can move into view. Check the first later date(s)
-  // without expanding the whole series just to validate the year boundary.
-  const step = rule.frequency === 'days' ? rule.interval : rule.frequency === 'weekly' ? 7 : undefined;
-  const dates = step ? [step, 2 * step].filter(d => d <= (civil(rule.until) - civil(event.date)) / DAY)
-    .map(d => isoDay(civil(event.date) + d * DAY))
-    : repeatDates(event.date, rule, event.date, '1808-12-31').dates.slice(1, 2);
-  return dates.some(d => isSupportedDate(dateTimeInZone(new Date(zone.instant(d, event.time!, true)), display.name).date));
-}
-
 function parseEvent(fields: CalendarField[], display: CalendarZone, zones: ZoneLookup, alarm: boolean, backup: CalendarBackup) {
   const summary = one(fields, 'SUMMARY');
   const start = one(fields, 'DTSTART');
@@ -231,8 +220,8 @@ function parseEvent(fields: CalendarField[], display: CalendarZone, zones: ZoneL
     if (rounded && Date.parse(event.instant) === ms) {
       event.instant = new Date(Math.ceil(ms / 60_000) * 60_000).toISOString();
     }
-    const local = dateTimeInZone(new Date(event.instant), display.name);
-    check(isSupportedDate(local.date) || (repeat && visibleSeries(event, zone, display)));
+    const local = firstVisibleEventTime(event, display.name);
+    check(local);
     if (!repeat) {
       Object.assign(event, local);
       // App backups preserve the editor's zone as well as the instant. Older

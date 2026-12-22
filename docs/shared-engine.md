@@ -46,10 +46,12 @@ A holiday inherits its annual calendar's sources unless it supplies its own. The
 
 PWA **0.16.0.0** bundles the catalog and knowledge companion from Khmer Calendar Manager **0.6.1**, workspace revision **40** (`497c7de`), for offline use. Across 1800–2200, all 30,605 catalog occurrences matched Manager's preview on date, event identity, Khmer and English titles, holiday status, date basis and source IDs. These comprise 30,319 observances and 286 holidays. The shared note matched on exactly nine dates. The PWA also generated 19,839 Buddhist holy days from the engine, for a total of 50,444 displayed occurrences.
 
+PWA 0.17.1 keeps the catalog from `497c7de` and uses the corrected Manager 0.6.1 knowledge file from `ee43436`, including the Khmer spelling of `បាញ់ចានឿក` in the Winter Solstice Festival summary.
+
 | Bundled file | Records | UTF-8 bytes | SHA-256 |
 | --- | ---: | ---: | --- |
 | `src/data/khmer-calendar-data-0.6.1.json` | 142 events, 2 shared holiday notes | 135,353 | `60fb4e956dc5d574daae4271205b355de523607e12a27b22224c726efee550ee` |
-| `src/data/event-knowledge.json` | 142 event entries + 1 holiday article | 117,044 | `afbc4963bd80c112217e46006c89d41fa260114e495aab376345712ffe60aa2e` |
+| `src/data/event-knowledge.json` | 142 event entries + 1 holiday article | 117,041 | `e18a22b51312835790e3a6f628f1b6bfc2afd85bd8bb767f9749cdc664d1bbe3` |
 
 ## Updating the event catalog
 

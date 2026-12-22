@@ -90,8 +90,8 @@ test('all 115 recurring definitions yield 30,543 in-year occurrences across 401 
 test('canonical Schema v4 catalog integrity and checksum match specification', () => {
   assert.equal(catalogBytes.length, 135353);
   assert.equal(sha(catalogBytes), '60fb4e956dc5d574daae4271205b355de523607e12a27b22224c726efee550ee');
-  assert.equal(knowledgeBytes.length, 117044);
-  assert.equal(sha(knowledgeBytes), 'afbc4963bd80c112217e46006c89d41fa260114e495aab376345712ffe60aa2e');
+  assert.equal(knowledgeBytes.length, 117041);
+  assert.equal(sha(knowledgeBytes), 'e18a22b51312835790e3a6f628f1b6bfc2afd85bd8bb767f9749cdc664d1bbe3');
   const rawCatalog = JSON.parse(catalogBytes.toString('utf8'));
   const rawKnowledge = JSON.parse(knowledgeBytes.toString('utf8'));
   assert.equal(rawCatalog.schemaVersion, 4);
@@ -449,6 +449,7 @@ test('bundled knowledge covers every catalog event with complete formatVersion 2
   assert.equal(knowledgeById.size, 142);
   assert.equal(knowledgeById.get('world_population_day').category, 'global_observance');
   assert.equal(knowledgeById.get('national_population_day').category, 'national_history');
+  assert.ok(knowledgeById.get('chinese_winter_solstice').summaryKm.includes('បាញ់ចានឿក'));
   for (const entry of knowledgeById.values()) {
     assert.ok(entry.id && entry.category, `Knowledge entry ${entry.id} needs id and category`);
     assert.equal(entry.nameKm, undefined, `Knowledge v2 entry ${entry.id} omits redundant nameKm`);

@@ -3,7 +3,7 @@
 import type { CalendarEvent } from '../data/EventRepository';
 import { CalendarWords, L } from '../data/i18n';
 import {
-  ArchiveCompressionError, commitImport, exportEvents, MAX_EVENTS_PER_YEAR, previewImport, shareEventFile,
+  ArchiveCompressionError, commitImport, DuplicateEventIdError, exportEvents, MAX_EVENTS_PER_YEAR, previewImport, shareEventFile,
   TransferLimitError, TransferStorageError, type ImportPreview
 } from '../data/PersonalEventTransfer';
 import type { AppSettings, CustomEvent } from '../data/Storage';
@@ -212,7 +212,10 @@ export function renderTransfer(container: HTMLElement, settings: AppSettings): (
       dialog.show(k ? 'បានស្នើសុំទាញយក' : 'Download requested',
         escapeHtml(result.file.name) + (help ? `<p>${help}</p>` : '') + (result.exceedsYearLimit ? `<p>${warning}</p>` : ''));
     } catch (error) {
-      const message = error instanceof TransferStorageError ? storageError
+      const message = error instanceof DuplicateEventIdError
+        ? (k ? 'ព្រឹត្តិការណ៍ខ្លះមានលេខសម្គាល់ដូចគ្នា។ មិនបានបង្កើតឯកសារទេ។ ព្រឹត្តិការណ៍របស់អ្នកនៅដដែល។'
+          : 'Some events share the same ID. No file was created. Your events are unchanged.')
+        : error instanceof TransferStorageError ? storageError
         : error instanceof TransferLimitError ? (k ? 'ទិន្នន័យធំពេកសម្រាប់នាំចេញ។' : 'The calendar is too large to export.')
         : (k ? 'មិនអាចរក្សាទុកឯកសារបានទេ។ សូមព្យាយាមម្ដងទៀត។' : 'Couldn’t save the file. Please try again.');
       dialog.show(k ? 'ការនាំចេញបរាជ័យ' : 'Export failed', message);

@@ -417,9 +417,11 @@ svg { flex-shrink: 0; }
   font-weight: 600;
   color: var(--accent);
 }
-.event-detail-dialog { display: flex; flex-direction: column; min-height: 0; overflow: hidden !important; }
+.event-detail-dialog { display: flex; flex-direction: column; min-height: 0; }
 .event-detail-header { flex-shrink: 0; }
-.event-detail-content { min-height: 0; overflow-y: auto; overscroll-behavior: contain; user-select: text; -webkit-user-select: text; }
+/* Leave a usable scroll area even if a copy error or delete confirmation wraps.
+   The sheet itself can still scroll on windows too short for the controls. */
+.event-detail-content { min-height: 44px; overflow-y: auto; overscroll-behavior: contain; user-select: text; -webkit-user-select: text; }
 /* The kind label stays a label; dates, lunar details, times, notes, translation and citation are selectable. */
 .event-detail-category { user-select: none; -webkit-user-select: none; }
 .event-detail-footer { flex-shrink: 0; margin-top: 30px; }
@@ -443,7 +445,15 @@ svg { flex-shrink: 0; }
 .copy-status.copy-error { margin-top: 8px; color: var(--tertiary); font-size: calc(13px * var(--font-scale)); line-height: 1.7; }
 .event-title-copy { position: relative; margin-bottom: 12px; }
 .event-title-row { display: flex; align-items: flex-start; gap: 6px; font-size: calc(18px * var(--font-scale)); font-weight: 600; color: var(--accent); line-height: 1.4; overflow-wrap: anywhere; }
-.event-detail-title { flex: 1; min-width: 0; color: var(--accent); }
+/* Only the title scrolls within the header. Keep the copy button and footer in view. */
+.event-detail-title {
+  flex: 1;
+  min-width: 0;
+  max-height: calc(var(--modal-height, 100vh) / 4);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  color: var(--accent);
+}
 .event-detail-title.holiday { color: var(--tertiary); }
 .event-detail-title.custom { color: var(--personal-event); }
 .full-lunar-date.english-date-description { font-size: calc(16px * var(--font-scale)); line-height: 1.75; padding-top: max(0px, calc((44px - 28px * var(--font-scale)) / 2)); }

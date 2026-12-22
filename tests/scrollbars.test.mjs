@@ -56,24 +56,22 @@ test('calendar columns hide independently and continued scrolling restarts the i
 test('new popup scrollers work after startup and cleanup removes pending effects and listeners', context => {
   context.mock.timers.enable({ apis: ['setTimeout'] });
   const f = fixture();
-  const popup = f.container('.sources-content');
-  const picker = f.container('.settings-picker-menu');
-  const textarea = f.container('textarea');
+  const targets = ['.sources-content', '.settings-picker-menu', 'textarea', '.event-detail-title'].map(f.container);
   const unrelated = f.container('.unrelated');
   f.scroll(null);
   f.scroll(unrelated);
   assert.equal(unrelated.visible(), false);
-  for (const target of [popup, picker, textarea]) {
+  for (const target of targets) {
     f.scroll(target);
     assert.equal(target.visible(), true);
   }
   f.cleanup();
   assert.equal(f.attributes.size, 0);
-  for (const target of [popup, picker, textarea]) {
+  for (const target of targets) {
     assert.equal(target.visible(), false);
     f.scroll(target);
     assert.equal(target.visible(), false);
   }
   context.mock.timers.tick(1000);
-  assert.equal(popup.visible(), false);
+  assert.ok(targets.every(target => !target.visible()));
 });

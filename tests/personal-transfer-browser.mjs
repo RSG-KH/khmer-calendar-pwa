@@ -182,7 +182,63 @@ async function check(language, dir) {
     await click('#personal-export');
     assert.match(await evaluate('document.querySelector(".transfer-dialog").innerText'),
       km ? /សូមកុំលុបទិន្នន័យដើម/ : /Keep your original data/);
-    console.log(language + ' personal .ics and ZIP import/export, duplicates and sharing fallback passed');
+    await click('.transfer-close');
+
+    const conflicting = ['School', 'Dinner'].map(title => ({ id: 'same', title, date: year + '-01-01' }));
+    await evaluate('localStorage.setItem("khmer_calendar_custom_events", ' + JSON.stringify(JSON.stringify(conflicting)) + ')');
+    await click('#personal-export');
+    assert.match(await evaluate('document.querySelector(".transfer-dialog").innerText'),
+      km ? /លេខសម្គាល់ដូចគ្នា/ : /share the same ID/);
+    assert.deepEqual(await events(), conflicting);
+    await click('.transfer-close');
+
+    // A folded SUMMARY can contain many explicit newlines within the 120-character limit.
+    const title = Array.from({ length: 30 }, (_, i) => String(i + 1)).join('\n');
+    const escaped = title.replaceAll('\n', '\\n');
+    await writeFile(fixture, ['BEGIN:VCALENDAR', 'VERSION:2.0',
+      ...entry(4, ';VALUE=DATE:' + year + '0908', escaped.slice(0, 60), [' ' + escaped.slice(60), 'DESCRIPTION:Bring flowers']),
+      'END:VCALENDAR', ''].join('\r\n'));
+    await call('Emulation.setDeviceMetricsOverride', {
+      width: km ? 640 : 360, height: km ? 320 : 640, deviceScaleFactor: 1, mobile: true
+    });
+    const smallScreen = { ...settings, fontScale: km ? 1.5 : 1, showCopyButtons: km };
+    await evaluate('localStorage.setItem("khmer_calendar_settings", ' + JSON.stringify(JSON.stringify(smallScreen)) + ')');
+    await evaluate('localStorage.removeItem("khmer_calendar_custom_events")');
+    await load();
+    await evaluate('Object.defineProperty(navigator, "share", {value: undefined}); true');
+    await click('.nav-tab[data-page="2"]');
+    await click('[data-settings-page="transfer"]');
+    await pick(fixture);
+    await click('#personal-import-confirm');
+    assert.equal((await events())[0].title, title);
+    await click('.transfer-close');
+    await click('.nav-tab[data-page="1"]');
+    await click('[data-filter="4"]');
+    await click('.event-row-card');
+    await evaluate('document.fonts.ready.then(() => true)');
+    const actions = () => evaluate(`['.btn-ev-delete', '.btn-ev-edit', '.btn-ev-close'].map(selector => {
+      const button = document.querySelector(selector);
+      const box = button.getBoundingClientRect();
+      return button.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)) ? box.y : null;
+    })`);
+    const initial = await actions();
+    assert.ok(initial.every(y => y !== null), 'All event actions must be visible and tappable');
+    assert.equal(await evaluate('document.querySelector(".event-detail-title").textContent'), title);
+    assert.ok(await evaluate(`(() => {
+      const title = document.querySelector('.event-detail-title');
+      const body = document.querySelector('.event-detail-content');
+      title.scrollTop = title.scrollHeight;
+      return title.scrollTop > 0 && title.scrollTop + title.clientHeight >= title.scrollHeight - 1 &&
+        body.clientHeight > 0 && body.innerText.includes('Bring flowers');
+    })()`));
+    await capture('long-title');
+    await tap('.btn-ev-share');
+    assert.ok(await evaluate('!!document.querySelector("#download-event")'));
+    await click('.transfer-close');
+    assert.deepEqual(await actions(), initial);
+    await tap('.btn-ev-close');
+    assert.ok(await evaluate('!document.querySelector(".event-detail-dialog")'));
+    console.log(language + ' personal .ics and ZIP import/export, long titles, duplicates and sharing fallback passed');
   });
 }
 

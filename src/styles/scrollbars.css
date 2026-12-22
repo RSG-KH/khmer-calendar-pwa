@@ -21,7 +21,7 @@
   initial-value: transparent;
 }
 @media (forced-colors: none) {
-  [data-auto-hide-scrollbars] :is(.screen-container, .calendar-col-left, .calendar-col-right, .modal-dialog-surface, .date-details-content, .sources-content, .month-picker-grid, .settings-picker-menu, textarea, .event-editor-form, .event-detail-content, .learn-more-body) {
+  [data-auto-hide-scrollbars] :is(.screen-container, .calendar-col-left, .calendar-col-right, .modal-dialog-surface, .date-details-content, .sources-content, .month-picker-grid, .settings-picker-menu, textarea, .event-editor-form, .event-detail-title, .event-detail-content, .learn-more-body) {
     --scrollbar-thumb-color: transparent;
     scrollbar-width: thin;
     scrollbar-color: var(--scrollbar-thumb-color) transparent;
@@ -33,7 +33,7 @@
   }
   @supports selector(::-webkit-scrollbar) {
     /* Non-auto standard properties override Chromium's pseudo-element styles. */
-    [data-auto-hide-scrollbars] :is(.screen-container, .calendar-col-left, .calendar-col-right, .modal-dialog-surface, .date-details-content, .sources-content, .month-picker-grid, .settings-picker-menu, textarea, .event-editor-form, .event-detail-content, .learn-more-body) {
+    [data-auto-hide-scrollbars] :is(.screen-container, .calendar-col-left, .calendar-col-right, .modal-dialog-surface, .date-details-content, .sources-content, .month-picker-grid, .settings-picker-menu, textarea, .event-editor-form, .event-detail-title, .event-detail-content, .learn-more-body) {
       scrollbar-width: auto;
       scrollbar-color: auto;
     }

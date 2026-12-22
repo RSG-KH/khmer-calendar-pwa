@@ -9,7 +9,7 @@ const { EventRepository } = await server.ssrLoadModule('/src/data/EventRepositor
 const { writeCalendar, calendarId } = await server.ssrLoadModule('/src/data/ICalendar.ts');
 const { editedEventTime } = await server.ssrLoadModule('/src/ui/EventTime.ts');
 const { writeArchive } = await server.ssrLoadModule('/src/data/CalendarArchive.ts');
-const { previewImport, commitImport, exportEvents, shareEventFile, TransferStorageError, TransferLimitError } =
+const { previewImport, commitImport, exportEvents, shareEventFile, DuplicateEventIdError, TransferStorageError, TransferLimitError } =
   await server.ssrLoadModule('/src/data/PersonalEventTransfer.ts');
 
 const settings = { ...DEFAULT_SETTINGS, todayTimeZone: 'cambodia' };
@@ -113,6 +113,28 @@ test('quota failures and malformed saved data never cause a partial write or inc
   }
   save([second, {}]);
   assert.throws(() => exportEvents(settings), TransferStorageError);
+});
+
+test('duplicate saved IDs block full export without preventing unrelated imports or shares', async () => {
+  const ambiguous = [first, { ...second, id: first.id }];
+  save(ambiguous);
+  const before = records.get(key);
+  assert.throws(() => exportEvents(settings), DuplicateEventIdError);
+  assert.equal(records.get(key), before);
+
+  const third = { ...first, id: 'custom_3', title: 'School' };
+  assert.equal(commitImport(await previewImport(file([third]), settings), settings), 1);
+  assert.deepEqual(JSON.parse(records.get(key)), [...ambiguous, restored(third)]);
+  const selected = { ...restored(third), kind: 'CUSTOM', titleEn: third.title };
+  assert.match(await shareEventFile(selected, false, settings).text(), /SUMMARY:School/);
+});
+
+test('a legacy ID and its serialized UUID cannot collide across exported ZIP parts', () => {
+  const middle = Array.from({ length: 1999 }, (_, i) => ({ ...first, id: 'middle_' + i, title: 'Visit ' + i }));
+  save([first, ...middle, { ...second, id: calendarId(first.id) }]);
+  const before = records.get(key);
+  assert.throws(() => exportEvents(settings), DuplicateEventIdError);
+  assert.equal(records.get(key), before);
 });
 
 test('a calendar over 2,000 events exports as a single ZIP and restores in order', async () => {

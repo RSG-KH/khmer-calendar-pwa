@@ -145,10 +145,16 @@ function parseEvent(fields: CalendarField[], display: CalendarZone, zones: ZoneL
   const untimed = start.params.get('VALUE')?.toUpperCase() === 'DATE';
   const originalZone = one(fields, 'X-KHMER-TZID');
   const fold = one(fields, 'X-KHMER-OFFSET-SECONDS');
+  const hintedDate = !untimed && uid?.endsWith(uidSuffix) && !alarm && !one(fields, 'DTEND') && !one(fields, 'DURATION')
+    ? one(fields, 'X-KHMER-ALL-DAY')?.value : undefined;
+  // The receiving zone may have skipped this date. Validate a floating
+  // compatibility start in UTC and keep only its original calendar date.
+  const floatingDay = hintedDate && !series && !start.params.has('TZID') &&
+    start.value.toUpperCase() === hintedDate + 'T090000';
   let zone = display;
-  if (untimed) {
+  if (untimed || floatingDay) {
     check(!start.params.has('TZID') && !originalZone && !fold);
-    event.date = parseDate(start.value);
+    event.date = floatingDay ? timestamp(start, zones('UTC'), zones).date : parseDate(start.value);
     const savedZone = one(fields, 'X-KHMER-DATE-ZONE');
     if (savedZone) zone = zones(savedZone.value);
     checkEnd(fields, civil(event.date), true, display, zones);
@@ -174,11 +180,8 @@ function parseEvent(fields: CalendarField[], display: CalendarZone, zones: ZoneL
   }
   const repeat = readRule(fields, event, zone);
   if (repeat) event.repeat = repeat;
-  // Validate the timed rule before restoring an all-day event. An edited
-  // start, duration or alarm takes precedence over a stale compatibility hint.
-  if (event.time === '09:00' && uid?.endsWith(uidSuffix) && !alarm &&
-      one(fields, 'X-KHMER-ALL-DAY')?.value === compactDate(event.date) &&
-      !one(fields, 'DTEND') && !one(fields, 'DURATION')) {
+  // Zoned starts and series must pass the timed recurrence checks first.
+  if (event.time === '09:00' && hintedDate === compactDate(event.date)) {
     delete event.time;
     delete event.instant;
   }

@@ -139,6 +139,33 @@ test('all-day exports keep civil dates even when the display zone skipped that d
   }
 });
 
+test('floating all-day exports survive dates skipped in the receiving zone', () => {
+  for (const [display, date] of [['Pacific/Apia', '2011-12-30'], ['Pacific/Kiritimati', '1994-12-31']]) {
+    const item = { id: uuid, title: 'Anniversary', date };
+    const day = date.replaceAll('-', '');
+    const exported = writeCalendar([item], zone);
+    assert.ok(decode(exported).includes('DTSTART:' + day + 'T090000\r\nX-KHMER-ALL-DAY:' + day));
+    assert.deepEqual(readCalendar(exported, display), { events: [item], skipped: 0, warnings: 0 });
+
+    // Real appointments and edited hints still require a valid local clock time.
+    const uid = uuid + '@com.rsgkh.calendar';
+    const marker = 'X-KHMER-ALL-DAY:' + day;
+    const start = 'DTSTART:' + day + 'T090000';
+    const invalid = [
+      timed('', start, uid), timed(marker, start, 'external@example.org'),
+      timed('X-KHMER-ALL-DAY:20240229', start, uid), timed(marker, start.replace('T090000', 'T100000'), uid),
+      timed(marker + '\nDURATION:PT1H', start, uid), timed(marker + '\nDTEND:20250101T120000', start, uid),
+      timed(marker + '\nBEGIN:VALARM\nACTION:DISPLAY\nTRIGGER:-PT15M\nEND:VALARM', start, uid),
+      timed(marker + '\nRRULE:FREQ=DAILY;COUNT=2', start, uid),
+      timed(marker, 'DTSTART;TZID=' + display + ':' + day + 'T090000', uid),
+      timed(marker, 'DTSTART;VALUE=DATE:' + day + 'T090000', uid),
+      timed('X-KHMER-ALL-DAY:20110229', 'DTSTART:20110229T090000', uid)
+    ];
+    assert.deepEqual(readCalendar(encode(calendar(invalid.join(''))), display),
+      { events: [], skipped: invalid.length, warnings: 0 });
+  }
+});
+
 test('date-only imports stay untimed and export at 09:00 with leap-day fallbacks', () => {
   const untimed = { id: uuid, title: 'Birthday', date: '2024-02-29',
     repeat: { frequency: 'yearly', until: '2028-02-29', includeFebruary: true, timeZone: zone } };

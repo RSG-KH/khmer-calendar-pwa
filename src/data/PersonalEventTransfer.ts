@@ -14,6 +14,7 @@ import { Storage, type AppSettings, type CustomEvent } from './Storage';
 export { ArchiveCompressionError } from './CalendarArchive';
 export class TransferLimitError extends Error {}
 export class TransferStorageError extends Error {}
+export class DuplicateEventIdError extends TransferStorageError {}
 
 export interface ImportPreview {
   events: CustomEvent[];
@@ -163,6 +164,10 @@ export function exportEvents(settings: AppSettings): { file: File; exceedsYearLi
   const events = savedEvents();
   if (!events.length) return null;
   if (events.length > MAX_TRANSFER_EVENTS) throw new TransferLimitError();
+  // Restore deduplicates by UID across all parts. Check serialized IDs before
+  // splitting the file because a legacy ID and its UUID can coexist in storage.
+  const ids = new Set(events.map(event => calendarId(event.id)));
+  if (ids.size !== events.length) throw new DuplicateEventIdError();
   const zone = namedTimeZone(settings.todayTimeZone);
   const parts: Uint8Array[] = [];
   let size = 0;

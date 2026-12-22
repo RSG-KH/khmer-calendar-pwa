@@ -58,9 +58,17 @@ async function check(language, dir) {
       for (let i = 0; i < 100; i++) {
         const files = await readdir(dir);
         const file = files.find(name => pattern.test(name));
-        // Chrome may reserve the final name with an empty file while downloading.
-        if (file && !files.some(name => name.endsWith('.crdownload')) &&
-            (await stat(path.join(dir, file))).size > 0) return path.join(dir, file);
+        // Chrome on Windows can update the timestamp after the final filename
+        // appears. Selecting it mid-update invalidates the browser's File snapshot.
+        if (file && !files.some(name => name.endsWith('.crdownload'))) {
+          const target = path.join(dir, file);
+          const before = await stat(target);
+          if (before.size > 0) {
+            await delay(150);
+            const after = await stat(target);
+            if (before.size === after.size && before.mtimeMs === after.mtimeMs) return target;
+          }
+        }
         await delay(50);
       }
       assert.fail('Missing download ' + pattern);

@@ -346,6 +346,77 @@ test('only app files with a matching UID can use a saved zone definition', () =>
   }
 });
 
+const savedZone = (name, ...steps) => ['BEGIN:VTIMEZONE', 'TZID:' + name,
+  ...steps.flatMap(([clock, from, to = from]) => ['BEGIN:STANDARD', 'DTSTART:' + clock,
+    'TZOFFSETFROM:' + from, 'TZOFFSETTO:' + to, 'END:STANDARD']), 'END:VTIMEZONE', ''].join('\n');
+const savedAppointment = (index, name, clock, fields = '') => timed(fields, 'DTSTART;TZID=' + name + ':' + clock,
+  uuid.slice(0, -1) + index + '@com.rsgkh.calendar');
+const androidHeader = 'PRODID:-//RSG-KH//Khmer Calendar//EN\n';
+const havana = 'America/Havana';
+
+test('Android backups retain every appointment when the initial midnight repeats', () => {
+  const shared = savedZone(havana, ['20261101T000000', '-0400'], ['20261101T010000', '-0400', '-0500']);
+  const mixed = read(androidHeader + shared + savedZone(zone, ['20261101T000000', '+0700']) +
+    savedAppointment(1, havana, '20261103T090000') + savedAppointment(2, zone, '20261103T090000') +
+    savedAppointment(3, havana, '20270103T090000'));
+  assert.equal(mixed.skipped, 0);
+  assert.ok(!mixed.hasZoneConflict);
+  assert.deepEqual(mixed.events.map(e => e.instant), [
+    '2026-11-03T14:00:00.000Z', '2026-11-03T02:00:00.000Z', '2027-01-03T14:00:00.000Z'
+  ]);
+  for (const [name, day, from, to, start, instant] of [
+    [havana, '20271107', '-0400', '-0500', '20271109', '2027-11-09T14:00:00.000Z'],
+    ['Atlantic/Azores', '20271031', '+0000', '-0100', '20271102', '2027-11-02T10:00:00.000Z']
+  ]) {
+    const single = read(androidHeader + savedZone(name, [day + 'T000000', from], [day + 'T010000', from, to]) +
+      savedAppointment(1, name, start + 'T090000'));
+    assert.equal(single.skipped, 0);
+    assert.ok(!single.hasZoneConflict);
+    assert.equal(single.events[0].instant, instant);
+  }
+});
+
+test('a PWA series round-trips with a zone sample before, inside or after a repeated hour', () => {
+  for (const [date, time, utc] of [['2027-11-08', '22:59', '03:59'], ['2027-11-08', '23:00', '04:00'],
+    ['2027-11-08', '23:30', '04:30'], ['2027-11-09', '00:01', '05:01']]) {
+    const item = { ...base, date, time, instant: '2027-11-09T' + utc + ':00.000Z',
+      repeat: { frequency: 'weekly', timeZone: havana, until: '2027-12-01' } };
+    const bytes = writeCalendar([item], havana);
+    if (time === '23:30') assert.match(decode(bytes), /DTSTART:20271107T003000[\s\S]*DTSTART:20271107T010000/);
+    assert.deepEqual(readCalendar(bytes, havana), { events: [item], warnings: 0, skipped: 0 });
+  }
+});
+
+test('the first clock change must follow the sample in UTC and later changes cannot overlap', () => {
+  const sample = ['20271107T000000', '-0400'];
+  const rollback = ['20271107T010000', '-0400', '-0500'];
+  for (const invalid of [
+    [sample, ['20271107T000000', '-0400', '-0500']],
+    [sample, ['20271107T010000', '-0300', '-0500']],
+    [sample, rollback, ['20271107T003000', '-0500', '-0400']],
+    [sample, rollback, ['20271107T010000', '-0500', '-0400']]
+  ]) {
+    const result = read(androidHeader + savedZone(havana, ...invalid) + savedAppointment(1, havana, '20271109T090000'));
+    assert.equal(result.skipped, 1);
+    assert.equal(result.hasZoneConflict, true);
+  }
+});
+
+test('a named-zone all-day hint compares the original clock before the rules change', () => {
+  const name = 'America/Mexico_City', marker = 'X-KHMER-ALL-DAY:20270701';
+  const source = 'PRODID:-//RSG-KH//Khmer Calendar PWA//EN\n' + savedZone(name, ['20270629T000000', '-0500']) +
+    savedAppointment(1, name, '20270701T090000', marker) + savedAppointment(2, name, '20270701T100000', marker);
+  const result = readCalendar(encode(calendar(source)), name);
+  assert.equal(result.skipped, 0);
+  assert.equal(result.hasZoneConflict, true);
+  const [allDay, changed] = result.events;
+  assert.equal(allDay.date, '2027-07-01');
+  assert.equal(allDay.time, undefined);
+  assert.equal(allDay.instant, undefined);
+  assert.equal(changed.time, '09:00');
+  assert.equal(changed.instant, '2027-07-01T15:00:00.000Z');
+});
+
 test('old gap replacements and fold exclusions are validated against the sender schedule', () => {
   const own = uuid + '@com.rsgkh.calendar';
   const source = (from, date, entry) => ['PRODID:-//RSG-KH//Khmer Calendar//EN', 'BEGIN:VTIMEZONE',

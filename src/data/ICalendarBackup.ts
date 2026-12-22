@@ -34,7 +34,12 @@ export class SavedZone {
       if (!previous) check(from === to && (fixed === undefined || from === fixed));
       else {
         check(fixed === undefined && previous.to === from && from !== to && Math.abs(to - from) <= DAY);
-        check(at > previous.at && at + Math.min(from, to) > previous.at + Math.max(previous.from, previous.to));
+        check(at > previous.at);
+        // The initial offset sample can fall inside the hour repeated by
+        // the first rollback. Only actual changes need disjoint local spans.
+        if (previous.from !== previous.to) {
+          check(at + Math.min(from, to) > previous.at + Math.max(previous.from, previous.to));
+        }
       }
       this.transitions.push({ at, from, to });
     }

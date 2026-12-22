@@ -19,7 +19,7 @@ const { holyDayLotus } = await server.ssrLoadModule('/src/ui/HolyDayLotus.ts');
 const { Storage, DEFAULT_SETTINGS } = await server.ssrLoadModule('/src/data/Storage.ts');
 const { L, CalendarWords } = await server.ssrLoadModule('/src/data/i18n.ts');
 
-const catalogBytes = await readFile(new URL('../src/data/khmer-calendar-data-0.6.2.json', import.meta.url));
+const catalogBytes = await readFile(new URL('../src/data/khmer-calendar-data-0.6.3.json', import.meta.url));
 const knowledgeBytes = await readFile(new URL('../src/data/event-knowledge.json', import.meta.url));
 const storageMap = new Map();
 globalThis.localStorage = {
@@ -89,13 +89,13 @@ test('all 115 recurring definitions yield 30,543 in-year occurrences across 401 
 
 test('canonical Schema v4 catalog integrity and checksum match specification', () => {
   assert.equal(catalogBytes.length, 135353);
-  assert.equal(sha(catalogBytes), '7065a5890109cc34012cfc117e2975bd2b39dcacb38791500c81a421d5801106');
-  assert.equal(knowledgeBytes.length, 117041);
-  assert.equal(sha(knowledgeBytes), '2c46f23c518db648d9134353d2f131ebff65ba9fc99d2adae7c3e248b5876057');
+  assert.equal(sha(catalogBytes), '45ebe551369465bca7c853ba3c796d6975aa2ee8bf2c800c03e92d53518bf5fa');
+  assert.equal(knowledgeBytes.length, 117682);
+  assert.equal(sha(knowledgeBytes), '75832cc5478960c19364bc2e43f6a525837d163d64be3a138ddb7bbbe6507dfc');
   const rawCatalog = JSON.parse(catalogBytes.toString('utf8'));
   const rawKnowledge = JSON.parse(knowledgeBytes.toString('utf8'));
   assert.equal(rawCatalog.schemaVersion, 4);
-  assert.equal(rawCatalog.dataVersion, '0.6.2');
+  assert.equal(rawCatalog.dataVersion, '0.6.3');
   assert.equal(rawCatalog.eventCalendars, undefined);
   assert.ok(rawCatalog.holidayNotes && typeof rawCatalog.holidayNotes.pchum === 'string');
   const noteId = 'khmer_new_year_leave_2020';
@@ -121,11 +121,11 @@ test('canonical Schema v4 catalog integrity and checksum match specification', (
   const legacyCompanion = { formatVersion: 2, provenance: rawKnowledge.provenance, entries: rawKnowledge.entries };
   assert.deepEqual(parseKnowledge(legacyCompanion), parseKnowledge(rawKnowledge));
   assert.equal(parseHolidaySummaries(legacyCompanion, calendarCatalog).size, 0);
-  assert.equal(rawKnowledge.provenance.catalogDataVersion, '0.6.2');
+  assert.equal(rawKnowledge.provenance.catalogDataVersion, '0.6.3');
   assert.ok(rawKnowledge.entries.every(entry => entry.name_km === undefined && entry.name_en === undefined));
 
   assert.equal(calendarCatalog.schemaVersion, 4);
-  assert.equal(calendarCatalog.dataVersion, '0.6.2');
+  assert.equal(calendarCatalog.dataVersion, '0.6.3');
   assert.equal(calendarCatalog.events.length, 142);
 
   const recurring = calendarCatalog.events.filter(e => e.rule);
@@ -449,7 +449,9 @@ test('bundled knowledge covers every catalog event with complete formatVersion 2
   assert.equal(knowledgeById.size, 142);
   assert.equal(knowledgeById.get('world_population_day').category, 'global_observance');
   assert.equal(knowledgeById.get('national_population_day').category, 'national_history');
-  assert.ok(knowledgeById.get('chinese_winter_solstice').summaryKm.includes('បាញ់ចានឿក'));
+  const solstice = knowledgeById.get('chinese_winter_solstice');
+  assert.ok(solstice.summaryKm.includes('សែននំអ៊ី (冬至)'));
+  assert.ok(solstice.summaryEn.includes('Dongzhi Festival (冬至)'));
   for (const entry of knowledgeById.values()) {
     assert.ok(entry.id && entry.category, `Knowledge entry ${entry.id} needs id and category`);
     assert.equal(entry.nameKm, undefined, `Knowledge v2 entry ${entry.id} omits redundant nameKm`);

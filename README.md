@@ -8,7 +8,7 @@
 [![License: Apache-2.0](https://img.shields.io/github/license/RSG-KH/khmer-calendar-pwa?color=blue)](LICENSE)
 [![PWA · offline-first](https://img.shields.io/badge/PWA-offline--first-5a0fc8)](https://rsg-kh.github.io/khmer-calendar-pwa/)
 [![Engine 0.6.0](https://img.shields.io/badge/engine-khmer--calendar--engine%200.6.0-2b8a3e)](https://github.com/RSG-KH/khmer-calendar-engine)
-[![Catalog 0.6.2](https://img.shields.io/badge/catalog-khmer--calendar--manager%200.6.2-0366d6)](https://github.com/RSG-KH/khmer-calendar-manager)
+[![Catalog 0.6.3](https://img.shields.io/badge/catalog-khmer--calendar--manager%200.6.3-0366d6)](https://github.com/RSG-KH/khmer-calendar-manager)
 
 Khmer lunar dates, Buddhist holy days, Cambodian holidays and your personal events, in Khmer and English. Made for phones, tablets and desktops, with an interface inspired by iOS.
 
@@ -75,7 +75,7 @@ See [Chrome's desktop installation guide](https://support.google.com/chrome/answ
 ## Good to know
 
 - Works offline after the first full online load in your browser or installed app.
-- Browse years **1800–2200** with recurring observances and Buddhist holy days calculated on-device. Catalog **0.6.2** covers official public holidays for **2016–2027** and records 27 historical milestones spanning **1886–2026**.
+- Browse years **1800–2200** with recurring observances and Buddhist holy days calculated on-device. Catalog **0.6.3** covers official public holidays for **2016–2027** and records 27 historical milestones spanning **1886–2026**.
 - Commemorations show their anniversary count in both languages — ខួបលើកទី៤៧ in Khmer and **· 47th** with English ordinal suffixes.
 - Tap an event, then **Learn more** to read its cultural summary offline. The app includes Khmer and English summaries for all 142 catalog events. **Ask AI** / **សួរ AI** opens a Google AI-mode search in the selected language.
 - On April 13–16 and August 17–21, 2020, event details explain why Cambodia postponed Khmer New Year leave. The explanation appears in your selected language where the decree citation usually appears. On the April observances, **Learn more** and **Ask AI** cover the selected festival day. On the August holidays, **Learn more** explains offline why the days off moved and how people could still celebrate at home. **Ask AI** includes the selected date and asks about the postponed leave and its compensation.

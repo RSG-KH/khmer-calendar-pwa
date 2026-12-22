@@ -2,7 +2,7 @@
   "formatVersion": 2,
   "provenance": {
     "note": "Knowledge checked and written by Gemini 3.8 Flash Extended and GPT5.6 Sol High on 2026-09-22. UNESCO heritage updates proposed by Gemini and checked against UNESCO and Cambodian government records by Codex on 2026-12-03; expanded 0.5.2 UNESCO heritage and membership entries verified against UNESCO and MCFA records on 2026-12-03. Data v0.6.1 content updates (July 11 World/National Population Day split, Child Labour 2002 ILO launch, Khmer New Year middle/final day summaries) verified on 2026-12-03.",
-    "catalogDataVersion": "0.6.2"
+    "catalogDataVersion": "0.6.3"
   },
   "entries": [
     {
@@ -686,8 +686,8 @@
     {
       "id": "chinese_winter_solstice",
       "category": "cultural",
-      "summary_km": "ពិធីបុណ្យចិនរំលឹកថ្ងៃខ្លីបំផុតនៃឆ្នាំ ប្រារព្ធដោយការធ្វើ និងទទួលទានបង្អែមតាំងអ៊ុយ (បាញ់ចានឿក) ជួបជុំគ្រួសារ។",
-      "summary_en": "Celebrates the turning of the sun toward longer daylight with family reunions and Tangyuan rice balls."
+      "summary_km": "ពិធីបុណ្យសែននំអ៊ី (冬至) ជាពិធីបុណ្យប្រពៃណីចិន ដែលចំថ្ងៃខ្លីបំផុត និងយប់វែងបំផុតនៃឆ្នាំនៅអឌ្ឍគោលខាងជើង។ នៅកម្ពុជា គ្រួសារខ្មែរជាប់សែស្រឡាយចិនជាច្រើនជួបជុំគ្នាសែនដូនតា និងទទួលទាននំអ៊ី។ នំអ៊ីធ្វើពីម្សៅអង្ករដំណើប មានរាងមូល តំណាងឱ្យការជួបជុំ និងភាពសុខដុមរមនាក្នុងគ្រួសារ។",
+      "summary_en": "The Dongzhi Festival (冬至) marks the shortest day and longest night of the year in the Northern Hemisphere. In Cambodia, many families of Chinese descent gather to honor their ancestors and share tangyuan, glutinous rice balls whose round shape symbolizes family reunion and harmony."
     },
     {
       "id": "chinese_kitchen_god_festival",

@@ -168,7 +168,8 @@ test('all-day exports keep civil dates even when the display zone skipped that d
   for (const repeat of [{}, { repeat: { frequency: 'yearly', until: '2016-12-30', timeZone: display } }]) {
     const item = { id: uuid, title: 'Anniversary', date: '2011-12-30', ...repeat };
     const output = writeCalendar([item], display);
-    assert.match(decode(output), /DTSTART:20111230T090000Z/);
+    assert.match(decode(output), /DTSTART;VALUE=DATE:20111230\r\n/);
+    assert.doesNotMatch(decode(output), /X-KHMER-ALL-DAY|TZID|VTIMEZONE/);
     const result = readCalendar(output, display);
     assert.equal(result.skipped, 0);
     assert.equal(result.events[0].date, item.date);
@@ -177,18 +178,19 @@ test('all-day exports keep civil dates even when the display zone skipped that d
   }
 });
 
-test('floating all-day exports survive dates skipped in the receiving zone', () => {
+test('legacy floating and UTC all-day backups survive dates skipped in the receiving zone', () => {
   for (const [display, date] of [['Pacific/Apia', '2011-12-30'], ['Pacific/Kiritimati', '1994-12-31']]) {
-    const item = { id: uuid, title: 'Anniversary', date };
+    const item = { id: uuid, title: 'Meeting', date };
     const day = date.replaceAll('-', '');
-    const exported = writeCalendar([item], zone);
-    assert.ok(decode(exported).includes('DTSTART:' + day + 'T090000\r\nX-KHMER-ALL-DAY:' + day));
-    assert.deepEqual(readCalendar(exported, display), { events: [item], skipped: 0, warnings: 0 });
-
-    // Real appointments and edited hints still require a valid local clock time.
     const uid = uuid + '@com.rsgkh.calendar';
     const marker = 'X-KHMER-ALL-DAY:' + day;
     const start = 'DTSTART:' + day + 'T090000';
+    for (const legacy of [start, start + 'Z']) {
+      const backup = encode(calendar(timed(marker, legacy, uid)));
+      assert.deepEqual(readCalendar(backup, display), { events: [item], skipped: 0, warnings: 0 });
+    }
+
+    // Real appointments and edited hints still require a valid local clock time.
     const invalid = [
       timed('', start, uid), timed(marker, start, 'external@example.org'),
       timed('X-KHMER-ALL-DAY:20240229', start, uid), timed(marker, start.replace('T090000', 'T100000'), uid),
@@ -217,19 +219,17 @@ test('only app UUIDs can mark a 09:00 appointment as all day', () => {
   assert.deepEqual(roundTrip(local), { ...local, id: calendarId(local.id) });
 });
 
-test('date-only imports stay untimed and export with neutral 09:00 UTC leap-day fallbacks', () => {
+test('all-day series export date-only starts, inclusive ends and leap-day fallbacks', () => {
   const untimed = { id: uuid, title: 'Birthday', date: '2024-02-29',
     repeat: { frequency: 'yearly', until: '2028-02-29', includeFebruary: true, timeZone: zone } };
   const restored = { ...untimed, repeat: { ...untimed.repeat, timeZone: 'UTC' } };
   const output = decode(writeCalendar([untimed], 'Europe/Brussels'));
   assert.doesNotMatch(output, /TZID|VTIMEZONE|X-KHMER-DATE-ZONE|Europe\/Brussels|Asia\/Phnom_Penh/);
-  assert.match(output, /DTSTART:20240229T090000Z/);
-  assert.match(output, /RRULE:FREQ=YEARLY;UNTIL=20280229T090000Z/);
-  assert.match(output, /RDATE:20250228T090000Z,20260228T090000Z,20270228T090000Z/);
-  assert.match(output, /X-KHMER-ALL-DAY:20240229/);
+  assert.match(output, /DTSTART;VALUE=DATE:20240229\r\n/);
+  assert.match(output, /RRULE:FREQ=YEARLY;UNTIL=20280229\r\n/);
+  assert.match(output, /RDATE;VALUE=DATE:20250228,20260228,20270228\r\n/);
+  assert.doesNotMatch(output, /X-KHMER-ALL-DAY/);
   assert.deepEqual(roundTrip(untimed, 'Pacific/Honolulu'), restored);
-  const plain = readCalendar(encode(output.replace('X-KHMER-ALL-DAY:20240229\r\n', '')), zone);
-  assert.deepEqual(plain.events, [{ ...restored, time: '09:00', instant: '2024-02-29T09:00:00.000Z' }]);
   assert.equal(untimed.time, undefined);
   assert.equal(untimed.repeat.timeZone, zone);
   const legacy = read(timed('RRULE:FREQ=YEARLY;UNTIL=20280229\nX-KHMER-INCLUDE-FEBRUARY:TRUE\nRDATE;VALUE=DATE:20250228,20260228,20270228',
@@ -246,6 +246,20 @@ test('date-only imports stay untimed and export with neutral 09:00 UTC leap-day 
   assert.equal(input.events[0].time, undefined);
   assert.equal(input.skipped, 1);
   assert.equal(input.warnings, 0);
+});
+
+test('a legacy 09:00 UTC series needs its all-day marker and re-exports as dates', () => {
+  const marker = 'X-KHMER-ALL-DAY:20240229';
+  const legacy = timed([marker, 'RRULE:FREQ=YEARLY;UNTIL=20280229T090000Z', 'X-KHMER-INCLUDE-FEBRUARY:TRUE',
+    'RDATE:20250228T090000Z,20260228T090000Z,20270228T090000Z'].join('\n'),
+    'DTSTART:20240229T090000Z', uuid + '@com.rsgkh.calendar');
+  const item = { id: uuid, title: 'Meeting', date: '2024-02-29',
+    repeat: { frequency: 'yearly', until: '2028-02-29', includeFebruary: true, timeZone: 'UTC' } };
+  const restored = read(legacy);
+  assert.deepEqual(restored.events, [item]);
+  assert.match(decode(writeCalendar(restored.events, zone)), /DTSTART;VALUE=DATE:20240229\r\n/);
+  const plain = read(legacy.replace(marker + '\n', ''));
+  assert.deepEqual(plain.events, [{ ...item, time: '09:00', instant: '2024-02-29T09:00:00.000Z' }]);
 });
 
 test('COUNT includes the anchor, skips missing civil dates and preserves weekly intervals', () => {

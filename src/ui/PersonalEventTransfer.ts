@@ -112,8 +112,8 @@ export function renderTransfer(container: HTMLElement, settings: AppSettings): (
     </section>
     <h2 class="section-label">${k ? 'នាំចេញ' : 'EXPORT'}</h2>
     <section class="settings-card transfer-card">
-      <p class="settings-subtitle">${k ? 'រក្សាទុកព្រឹត្តិការណ៍ផ្ទាល់ខ្លួន និងកំណត់ចំណាំជា .ics ឬ .zip។ ព្រឹត្តិការណ៍ពេញមួយថ្ងៃប្រើម៉ោង 09:00 ក្នុងឯកសារ។'
-        : 'Save personal events and notes as .ics or .zip. All-day events use 09:00 in the file.'}</p>
+      <p class="settings-subtitle">${k ? 'រក្សាទុកព្រឹត្តិការណ៍ផ្ទាល់ខ្លួនទាំងអស់ និងកំណត់ចំណាំជា .ics។ ទិន្នន័យធំត្រូវបានរក្សាទុកជា .zip។'
+        : 'Save all personal events and notes as an .ics file. Large exports use .zip.'}</p>
       <button type="button" class="btn-today-pill transfer-primary" id="personal-export">${exportIcon} ${exportLabel}</button>
     </section>`;
 

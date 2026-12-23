@@ -75,6 +75,9 @@ async function check(language, dir) {
     }
     await tap('.nav-tab[data-page="2"]');
     await tap('[data-settings-page="transfer"]');
+    const description = await evaluate('document.querySelector("#personal-export").previousElementSibling.textContent');
+    assert.match(description, km ? /ទិន្នន័យធំត្រូវបានរក្សាទុកជា \.zip/ : /Large exports use \.zip/);
+    assert.doesNotMatch(description, /09:00/);
     await capture('settings');
     await click('#personal-export');
     assert.match(await evaluate('document.querySelector(".transfer-dialog").innerText'), km ? /គ្មាន/ : /No personal/);
@@ -132,10 +135,10 @@ async function check(language, dir) {
     const text = await readFile(backup, 'utf8');
     assert.equal(text.match(/BEGIN:VEVENT/g)?.length, 2);
     assert.match(text, /DESCRIPTION:Bring flowers/);
-    assert.ok(text.includes('DTSTART:' + year + '0908T090000'));
+    assert.ok(text.includes('DTSTART;VALUE=DATE:' + year + '0908\r\n'));
     assert.equal((await events()).find(e => e.title === 'Family day').time, undefined);
     assert.match(text, /SUMMARY:ប្រជុំ/);
-    assert.doesNotMatch(text, /VALARM|Unsupported/);
+    assert.doesNotMatch(text, /VALARM|Unsupported|X-KHMER-ALL-DAY/);
     await capture('exported');
     await click('.transfer-close');
     assert.match(await pick(backup), km ? /ស្ទួន · ២/ : /Duplicates skipped · 2/);
@@ -173,9 +176,9 @@ async function check(language, dir) {
       return data;
     }
     const single = await readShare();
-    assert.ok(single.includes('DTSTART:' + year + '0908T090000'));
+    assert.ok(single.includes('DTSTART;VALUE=DATE:' + year + '0908\r\n'));
     assert.match(single, /DESCRIPTION:Bring flowers/);
-    assert.doesNotMatch(single, /ប្រជុំ/);
+    assert.doesNotMatch(single, /ប្រជុំ|X-KHMER-ALL-DAY/);
     await click('.btn-ev-close');
     await open('ប្រជុំ');
     await capture('series');

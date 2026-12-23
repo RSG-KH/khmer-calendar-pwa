@@ -2,7 +2,7 @@
 
 import { md5 } from '@noble/hashes/legacy.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
-import { DEFAULT_EVENT_TIME, canWriteUtc, dateTimeInZone, isSupportedDate, namedTimeZone, zonedEventInstant } from '../domain/DateTime';
+import { canWriteUtc, dateTimeInZone, isSupportedDate, namedTimeZone } from '../domain/DateTime';
 import { validRepeat } from '../domain/EventRepeat';
 import { firstVisibleEventTime } from './CustomEventOccurrences';
 import type { CustomEvent } from './Storage';
@@ -415,22 +415,13 @@ export function writeCalendar(events: readonly CustomEvent[], defaultZone: strin
   const entries = events.map(event => {
     check(event.id && event.title.trim() && event.title.length <= 120 && (event.notes?.length ?? 0) <= 2000 && isSupportedDate(event.date));
     check(!event.repeat || validRepeat(event.date, event.repeat));
-    // Older Android readers skip VALUE=DATE. Give only the file a start
-    // time. A floating one-off means 09:00 on the recipient's calendar.
     if (!event.time) {
       check(!event.instant);
-      if (!event.repeat) {
-        // Some zones skipped an entire date. Preserve it even if no local start exists.
-        const localStart = zonedEventInstant(event.date, DEFAULT_EVENT_TIME, defaultZone);
-        return { event, zone: zones('UTC'),
-          start: ':' + compactDate(event.date) + 'T' + DEFAULT_EVENT_TIME.replace(':', '') + '00' + (localStart ? '' : 'Z') };
-      }
-      // Use UTC for compatibility starts, UNTIL and RDATE. An all-day
-      // schedule must not disclose the sender's display or saved zone.
-      event = { ...event, time: DEFAULT_EVENT_TIME, repeat: { ...event.repeat, timeZone: 'UTC' } };
+      // Keep the civil date even when a time zone skipped that entire day.
+      return { event, zone: zones('UTC'), start: ';VALUE=DATE:' + compactDate(event.date) };
     }
     let zone = zones(namedTimeZone(event.repeat?.timeZone ?? event.sourceTimeZone ?? defaultZone));
-    const time = event.time!;
+    const time = event.time;
     let instant = event.instant ? Date.parse(event.instant) : zone.instant(event.date, time);
     check(Number.isFinite(instant) && instant % 1000 === 0);
     // One-off events are instants. Their saved display date may have been
@@ -488,13 +479,12 @@ export function writeCalendar(events: readonly CustomEvent[], defaultZone: strin
   line('CALSCALE:GREGORIAN');
   for (const [zone, { first, last }] of ranges) writeZone(zone, first, last, line);
   const now = utcStamp(Date.now());
-  for (const [index, { event, zone, start, rounded, laterFold }] of entries.entries()) {
+  for (const { event, zone, start, rounded, laterFold } of entries) {
     line('BEGIN:VEVENT');
     line('UID:' + calendarId(event.id) + uidSuffix);
     line('DTSTAMP:' + now);
     line('DTSTART' + start);
     if (laterFold) line('X-KHMER-TZID:' + zone.name);
-    if (!events[index].time) line('X-KHMER-ALL-DAY:' + compactDate(event.date));
     line('SUMMARY:' + escape(event.title));
     if (event.notes) line('DESCRIPTION:' + escape(event.notes));
     if (event.repeat) {

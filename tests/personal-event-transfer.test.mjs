@@ -8,7 +8,7 @@ const { Storage, DEFAULT_SETTINGS } = await server.ssrLoadModule('/src/data/Stor
 const { EventRepository } = await server.ssrLoadModule('/src/data/EventRepository.ts');
 const { writeCalendar, calendarId } = await server.ssrLoadModule('/src/data/ICalendar.ts');
 const { editedEventTime, eventEditorStart } = await server.ssrLoadModule('/src/ui/EventTime.ts');
-const { writeArchive } = await server.ssrLoadModule('/src/data/CalendarArchive.ts');
+const { readArchive, writeArchive } = await server.ssrLoadModule('/src/data/CalendarArchive.ts');
 const { previewImport, commitImport, exportEvents, shareEventFile, DuplicateEventIdError, TransferStorageError, TransferLimitError } =
   await server.ssrLoadModule('/src/data/PersonalEventTransfer.ts');
 
@@ -34,8 +34,8 @@ test('export, preview and confirm a personal calendar without reminders, setting
   assert.equal(exceedsYearLimit, false);
   assert.match(backup.name, /^personal-events-\d{4}-\d\d-\d\d\.ics$/);
   assert.equal(backup.type, 'text/calendar');
-  assert.doesNotMatch(await backup.text(), /VALARM|remind|todayTimeZone/);
-  assert.match(await backup.text(), /DTSTART:20260910T090000/);
+  assert.doesNotMatch(await backup.text(), /VALARM|remind|todayTimeZone|X-KHMER-ALL-DAY/);
+  assert.match(await backup.text(), /DTSTART;VALUE=DATE:20260910\r\n/);
   assert.equal(Storage.getCustomEvents()[0].time, undefined);
   assert.equal((await previewImport(backup, settings)).duplicates, 2);
   records.delete(key);
@@ -130,8 +130,11 @@ test('a real 09:00 appointment and an otherwise identical all-day event survive 
   }
 });
 
-test('an edited appointment overrides the original all-day hint', async () => {
-  const text = await file([first]).text();
+test('an edited appointment overrides a legacy backup’s all-day hint', async () => {
+  const text = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'BEGIN:VEVENT', 'UID:' + calendarId(first.id) + '@com.rsgkh.calendar',
+    'DTSTART:20260910T090000', 'X-KHMER-ALL-DAY:20260910', 'SUMMARY:Family day', 'END:VEVENT', 'END:VCALENDAR', ''].join('\r\n');
+  const original = await previewImport(new File([text], 'legacy.ics'), settings);
+  assert.deepEqual(original.events, [restored(first)]);
   for (const change of ['20260910T103000', '20260911T090000', '20260910T090000\r\nDURATION:PT1H',
     '20260910T090000\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT15M\r\nEND:VALARM']) {
     const updated = new File([text.replace('20260910T090000', change)], 'event.ics');
@@ -215,6 +218,10 @@ test('a calendar over 2,000 events exports as a single ZIP and restores in order
   const { file: backup } = exportEvents(settings);
   assert.equal(backup.type, 'application/zip');
   assert.match(backup.name, /\.zip$/);
+  const parts = await readArchive(new Uint8Array(await backup.arrayBuffer()));
+  const text = parts.map(part => new TextDecoder().decode(part)).join('');
+  assert.equal(text.match(/DTSTART;VALUE=DATE:20260910\r\n/g)?.length, events.length);
+  assert.doesNotMatch(text, /X-KHMER-ALL-DAY/);
   save([]);
   assert.equal(commitImport(await previewImport(backup, settings), settings), events.length);
   assert.deepEqual(Storage.getCustomEvents(), events.map(restored));
